@@ -1,0 +1,65 @@
+Flydigi X-Haptics Linux bring-up additions: GPL-3.0-or-later.
+All new source files carry an SPDX identifier. Full GPL v3 text is in LICENSE.
+
+Adaptive trigger preview wire-field reference: OpenFlydigi
+flydigi/ds5_trigger_waveform.py (MIT, fixed revision cited below) and John
+"Nielk1" Klein's MIT DualSense TriggerEffectGenerator:
+https://gist.github.com/Nielk1/6d54cc2c00d2201ccb8c2720ad7538db
+Only the reviewed wire field layout is used; the relay/driver is not included.
+
+Moonlight feedback export: tools/prepare_moonlight_feedback.py reads an explicit
+Moonlight/Nonary VRR source checkout or resolves an explicit GitHub source ref
+to an immutable commit (default Nonary/moonlight-qt master). It validates the
+three feedback function signatures, exits and adaptive report ownership, and
+records source/commit/header/patch and feedback-body SHA-256 in its manifest.
+The output is a GPL-3.0-or-later derivative source/diff under build/; unrelated
+VRR/input/rendering code is preserved. Additional VRR PCM/haptic paths are not
+covered by the three-entry patch and require a separate audit.
+tools/prepare_moonlight_observation.py extends the local derivative with
+reviewed capability-probe, DualSense backend/PCM/speaker and Steam host callback
+guards, recording all three audited source hashes. This is an observation-only
+local patch, not a universal input/HID ownership claim. Original copyright and
+license requirements above apply to the extended build as well.
+It does not modify the installed client or reference repositories.
+src/MoonlightFeedbackExport.h and tools/moonlight_feedback.py are project code
+under GPL-3.0-or-later. Preserve Moonlight's original copyright/license files
+when rebuilding or distributing a patched client.
+
+This project links the protocol, enumeration, HID descriptor and hidraw transport
+from RafaelDiasCampos/ApexSenseBridge-Linux, fixed at:
+05e3c279091aef44d7655f18fff61195ad7eee20
+https://github.com/RafaelDiasCampos/ApexSenseBridge-Linux
+
+That project derives from ReynArts/ApexSenseBridge and retains upstream history.
+All original source notices, LICENSE, THIRD_PARTY_NOTICES.md and full GPL text
+are preserved under reference/ApexSenseBridge-Linux. Existing MIT source files
+retain their licenses. Read those notices for VIIPER and OpenFlydigi attribution.
+If distributing a binary, include corresponding source and the required notices.
+
+No vendor executable, driver, firmware, audio model or proprietary preset is
+included in the new source project. Existing Windows artifacts are read locally
+for analysis only. No manufacturer affiliation is claimed.
+
+Read-only snapshot and bounded grip tools import backend code from OpenFlydigi,
+Copyright 2026 Mikalai Kaliaha, fixed at:
+585ddf88bcc19ed308b9cbb91f921e225b8828dc
+https://github.com/mkaliaha/openflydigi
+The original Go audio renderer is built unmodified from that revision.
+tools/build_audio_renderer.py additionally builds xhaptics-render-monitor using
+a local Go overlay that permits explicitly selected Audio/Sink monitor nodes.
+This derivative retains the upstream MIT/SPDX header; reference source remains
+unchanged. The overlay and its source/binary hashes are recorded under
+build/native/audio-renderer-overlay. Refer to the preserved source headers and
+LICENSE/NOTICE under reference/openflydigi.
+The GPA6 backend and Go renderer files used here are MIT licensed. Other
+OpenFlydigi components have distinct licensing; this is not a blanket license
+claim for the whole repository.
+
+External references consulted for protocol observations and design ideas only;
+no source from these repositories was copied into this project:
+- https://github.com/senxppp/flydigi-xhaptics-bridge (MIT): 0x57 t/l/r frame
+  layout, Apex 5 0x12/0x51 notes and write-isolation/stall-recovery patterns.
+- https://github.com/118coder/DfoVibration (original MIT; added parts CC BY 4.0):
+  the motor duty-guard idea was reimplemented independently in tools/duty_guard.py
+  (sustained output above 85% of the cap for 10 s is clamped to 60% for 5 s,
+  made cap-relative here). No CC BY 4.0 code was copied; only this idea was reused.

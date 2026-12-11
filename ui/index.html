@@ -1,0 +1,160 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Flydigi · 触觉设置</title><link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Flydigi 设置首页"><span class="brand-icon">≈</span><span class="brand-text">FLYDIGI<small>HAPTICS LAB</small></span></a>
+    <div class="profiles-wrap">
+      <span class="profiles-label">配置 <span id="profile-count">—</span></span>
+      <nav id="profiles" aria-label="选择配置"><p class="muted">正在读取…</p></nav>
+      <button id="reload-profiles" type="button" class="icon-btn" title="重新载入配置" aria-label="重新载入配置">↻</button>
+    </div>
+    <span id="runtime-badge" class="badge">正在读取</span>
+  </header>
+  <main>
+    <noscript><p class="notice">请启用 JavaScript 以载入和保存本地配置。</p></noscript>
+    <div id="connection-error" class="notice error" hidden></div>
+    <nav id="workspace-tabs" class="workspace-tabs" aria-label="工作区" hidden><button type="button" data-view="tune" aria-controls="panel-tune">声音与震感</button><button type="button" data-view="processing" aria-controls="panel-processing">过滤与保护</button><button type="button" data-view="device" aria-controls="panel-device">设备与基线</button><button type="button" data-view="diagnostics" aria-controls="panel-diagnostics">运行诊断</button></nav>
+    <section class="card runtime" aria-label="运行控制">
+      <div class="run-main">
+        <span id="runtime-phase" class="chip" role="status">正在读取</span>
+        <span id="runtime-selection" class="run-sel"></span>
+        <label class="run-confirm"><input id="pcm-persistent" type="checkbox" autocomplete="off"><span>原生触觉 PCM</span></label>
+        <label class="run-confirm"><input id="dsp-native" type="checkbox" autocomplete="off"><span>DSP 原生混合</span></label>
+        <p class="run-hint">开启后，DSP 音频震动与 Moonlight 游戏普通震动混合；与 PCM 游玩二选一。</p>
+        <p id="pcm-order-hint" class="run-hint" hidden>启动后复制 Moonlight 命令，在终端运行并开始串流。</p>
+        <details id="pcm-direct-panel" class="run-hint" hidden><summary>连接检查</summary>
+          <p id="pcm-direct-preflight" role="status">正在检查…</p>
+        </details>
+        <div class="runtime-actions"><button id="runtime-start" class="primary" type="button" disabled>启动</button><button id="runtime-stop" class="danger" type="button" disabled>停止</button><button id="moonlight-open" type="button" class="secondary">打开 Moonlight</button></div>
+        <div class="observer-actions"><button id="observer-toggle" type="button" class="secondary" disabled>开启观察</button><button id="observer-open" type="button" class="secondary">查看观察数据</button></div>
+        <p id="moonlight-open-status" role="status"></p>
+        <span id="runtime-start-hint" class="run-hint">正在读取运行状态…</span>
+      </div>
+      <label id="native-virtual-confirm-row" class="run-confirm" hidden><input id="native-virtual-confirm" type="checkbox" autocomplete="off"><span>允许临时独占实体按键，并转发到“Flydigi XHaptics Native Overlay”虚拟手柄；游戏原生震动只发给它。</span></label>
+      <p id="runtime-error" class="notice error" role="alert" hidden></p>
+      <details class="run-more"><summary>运行详情</summary>
+        <dl class="runtime-details"><dt>运行配置</dt><dd id="runtime-profile">未启动</dd><dt>会话 / 轮次</dt><dd id="runtime-session">—</dd><dt>进程状态</dt><dd id="runtime-process">—</dd></dl>
+        <p class="hint">PCM 保持连接，每 30 秒保存统计；修改参数后请保存并重新启动。</p>
+        <details><summary>监督器日志</summary><pre id="runtime-log">暂无本界面运行日志。</pre></details>
+      </details>
+    </section>
+    <section class="card diagnostics" aria-labelledby="diagnostics-title">
+      <div class="card-head"><div><h2 id="diagnostics-title">运行诊断</h2><p class="hint">查看实时信号和最近运行记录。</p></div><button id="refresh-diagnostics" type="button" class="secondary small">刷新记录</button></div>
+      <section id="observer-panel" class="observer-card" aria-labelledby="observer-title"><div class="diagnosis-heading"><h3 id="observer-title">PCM 实时观察</h3><span id="observer-state" class="chip">已关闭</span></div><p id="observer-entry-status" class="hint" role="status">先启动 PCM 游玩，再开启观察。</p><div class="observer-grid"><div><span>PCM 接收</span><strong id="observer-packets">—</strong></div><div><span>非零 PCM</span><strong id="observer-nonzero">—</strong></div><div><span>普通震动</span><strong id="observer-rumble">—</strong></div><div><span>非零输出帧</span><strong id="observer-output">—</strong></div></div><p class="hint">每秒更新，计数按本次设备连接累计；输出帧表示发送完成，不代表实际震感。</p></section>
+      <h3 class="diagnostic-section-title">最近一次运行</h3>
+      <p class="hint">峰值为每轮汇总，非实时电平。</p>
+      <p id="diagnostics-status" class="meta" role="status" aria-live="polite">正在读取诊断…</p>
+      <div class="diagnostic-metadata"><p id="playback-state"></p><p id="device-state"></p></div>
+      <div id="run-diagnosis" hidden><div class="diagnosis-heading"><h3 id="diagnosis-title"></h3><span id="run-classification" class="chip"></span></div><p id="diagnosis-explanation" class="hint"></p><p id="diagnosis-record" class="meta"></p>
+        <div class="signal-grid"><div><span class="mini-label">采集输入峰值</span><strong id="input-peak">未知</strong><small>渲染器日志 · DSP 前</small></div><div><span class="mini-label">DSP 握把峰值</span><strong id="dsp-peak">未知</strong><small>队列输入 · 混合前</small></div><div><span class="mini-label">握把输出峰值</span><strong id="output-peak">未知</strong><small>混合后 · 编码前</small></div><div><span class="mini-label">扳机输出峰值</span><strong id="trigger-peak">未知</strong><small>混合后 · 编码前</small></div></div>
+        <dl><dt>结束原因</dt><dd id="run-stop"></dd><dt>线级输出</dt><dd id="run-reports"></dd><dt>清理 / RAM</dt><dd id="run-cleanup"></dd><dt>队列 / 写入</dt><dd id="run-timing"></dd></dl>
+        <p id="native-mix-summary" class="hint" hidden></p>
+        <ul id="diagnostic-notes" class="diagnostic-notes"></ul>
+      </div>
+      <details id="recent-history" hidden><summary>最近记录（不证明连续游玩稳定）</summary><p id="run-totals" class="hint"></p><div class="table-scroll"><table><thead><tr><th scope="col">记录</th><th scope="col">类型 / 时长</th><th scope="col">诊断</th><th scope="col">结束原因</th></tr></thead><tbody id="history-body"></tbody></table></div></details>
+      <details id="supervisor-history"><summary>监督会话</summary><p id="session-status" class="hint">正在读取…</p><div class="table-scroll"><table><thead><tr><th scope="col">会话 / 配置</th><th scope="col">状态 / 退出原因</th><th scope="col">轮次（已记录 / 已启动）</th><th scope="col">流循环累计</th><th scope="col">最大流循环间隔</th></tr></thead><tbody id="session-body"></tbody></table></div><p class="hint">流循环累计含中性样本；轮间隔含清理与启动，不等于机械停顿。未记录退出不代表进程仍存活。</p></details>
+    </section>
+    <form id="settings" hidden novalidate>
+      <section class="card identity"><div class="card-head"><h2>配置身份</h2><div class="profile-actions"><span id="dirty" class="subtle">已载入</span><button type="button" id="delete-profile" class="danger small" hidden>删除配置</button></div></div><div class="two-col"><label>显示名称<input id="name" maxlength="100" required autocomplete="off"></label><label>自定义文件名<div class="filename"><input id="slug" pattern="[a-z0-9][a-z0-9_\-]{0,63}" maxlength="64" required autocomplete="off"><span>.json</span></div></label></div><p id="base-info" class="meta"></p></section>
+
+      <section class="card" id="card-audio">
+        <div class="card-head"><h2>声音来源</h2><span class="tag">仅监听所选程序，不录麦克风</span><button id="refresh-audio-sources" type="button" class="secondary small">刷新</button></div>
+        <div class="rows">
+          <div class="row"><label for="audio_source_mode">来源</label><select id="audio_source_mode"><option value="application">指定程序播放流（仅 Moonlight）</option></select></div>
+          <div class="row"><label for="audio-source-choice">播放流</label><select id="audio-source-choice"></select></div>
+        </div>
+        <input id="playback_application_name" type="hidden"><input id="audio_node_name" type="hidden"><input id="audio_target_serial" type="hidden">
+        <p id="audio-source-status" class="hint" role="status"></p>
+      </section>
+
+      <section class="card" id="card-quality">
+        <div class="card-head"><h2>震感质量</h2><span class="tag">保存后重启会话生效</span></div>
+        <div class="rows"><div class="row"><label for="peak_shaping">峰值处理</label><select id="peak_shaping"><option value="hard">硬限幅（现状）</option><option value="soft">柔和限幅（待手感验证）</option></select></div></div>
+      </section>
+
+      <section class="card" id="card-dsp">
+        <div class="card-head"><h2>DSP 输出</h2><span class="tag">本地合成 · --grip-source dsp</span></div>
+        <div class="block">
+          <div class="block-head"><h3>握把</h3><label class="switch" aria-label="启用握把音频输出"><input id="grip_output" type="checkbox"><span></span></label></div>
+          <div class="rows">
+            <div class="row"><label for="preset">预设</label><select id="preset" required></select></div>
+            <div class="row"><label for="gain">增益</label><div class="pair"><input id="gain-range" aria-label="握把输出增益滑块" type="range" min="0.01" max="1" step="0.0001"><input id="gain" class="numeric" type="number" min="0.01" max="1" step="0.0001" required></div></div>
+          </div>
+        </div>
+        <div class="block">
+          <div class="block-head"><h3>扳机</h3><label class="switch" aria-label="启用扳机音频输出"><input id="trigger_output" type="checkbox"><span></span></label></div>
+          <fieldset id="trigger-fields" class="rows">
+            <div class="row"><label for="trigger_preset">预设</label><select id="trigger_preset"></select></div>
+            <div class="row"><label for="trigger_gain">增益</label><div class="pair"><input id="trigger_gain-range" aria-label="扳机输出增益滑块" type="range" min="0.01" max="1" step="0.0001"><input id="trigger_gain" class="numeric" type="number" min="0.01" max="1" step="0.0001" required></div></div>
+            <div class="row"><label for="trigger_mode">左右路由</label><select id="trigger_mode"><option value="auto">自动 · 选择较强的一侧</option><option value="both">双侧 · 两侧同时</option><option value="stereo">交替 · 按帧切换左右</option><option value="left">仅左侧</option><option value="right">仅右侧</option></select></div>
+          </fieldset>
+        </div>
+        <div class="block">
+          <div class="rows"><div class="row"><label for="dsp_mix_policy">原生混合策略</label><select id="dsp_mix_policy"><option value="overlay">音频和原生叠加</option><option value="audio_first">音频优先</option><option value="native_first">原生优先</option></select></div></div>
+          <p class="hint">按左右侧分别选择：音频优先时有声音震动就使用音频；原生优先时有普通震动就使用原生，否则使用另一来源。</p>
+          <div class="block-head"><h3>普通震动转移 <small class="sub">需开启压力联动</small></h3><label class="switch" aria-label="启用 DSP 普通震动扳机转移"><input id="dsp_rumble_trigger" type="checkbox"><span></span></label></div>
+          <fieldset class="rows">
+            <div class="row"><label for="dsp_rumble_trigger_multiplier">普通震动→扳机倍率</label><div class="pair"><input id="dsp_rumble_trigger_multiplier" class="numeric" type="number" min="0" max="4" step="0.1"><span class="unit">倍</span></div></div>
+            <div class="row"><label for="dsp_rumble_trigger_mode">模式</label><select id="dsp_rumble_trigger_mode"><option value="linear">线性斜坡</option><option value="auto">自动（二值 / 线性）</option></select></div>
+            <div class="row"><label for="dsp_rumble_trigger_motor">马达</label><select id="dsp_rumble_trigger_motor"><option value="off">关闭</option><option value="hold">保持</option><option value="pulse">脉冲</option></select></div>
+            <div class="row"><label for="dsp_rumble_trigger_motor_release_ms">保持尾音</label><div class="pair"><input id="dsp_rumble_trigger_motor_release_ms" class="numeric" type="number" min="0" max="1000" step="1"><span class="unit">毫秒</span></div></div>
+            <div class="row"><label for="dsp_rumble_trigger_motor_pulse_ms">脉冲尾音</label><div class="pair"><input id="dsp_rumble_trigger_motor_pulse_ms" class="numeric" type="number" min="0" max="1000" step="1"><span class="unit">毫秒</span></div></div>
+          </fieldset>
+          <p class="hint">DSP＋原生震动使用握把增益控制握把，使用扳机增益与倍率控制转移强度。按下侧握把关闭，输出仍受安全上限限制。</p>
+        </div>
+      </section>
+
+      <section class="card" id="card-pcm">
+        <div class="card-head"><h2>PCM 输出</h2><span class="tag">Moonlight 连续音频 · --grip-source pcm</span></div>
+        <div class="block">
+          <div class="block-head"><h3>握把</h3></div>
+          <label><input id="pcm_rumble_fallback" type="checkbox">普通震动兼容（没有触觉 PCM 时使用）</label>
+          <div class="rows"><div class="row"><label for="pcm_grip_gain">增益</label><div class="pair"><input id="pcm_grip_gain-range" aria-label="PCM 握把增益滑块" type="range" min="0.01" max="1" step="0.0001"><input id="pcm_grip_gain" class="numeric" type="number" min="0.01" max="1" step="0.0001" title="缺省 0.3；命令行 --pcm-gain 优先"></div></div>
+            <div class="row"><label for="pcm_grip_boost">弱信号增强</label><input id="pcm_grip_boost" class="numeric" type="number" min="1" max="4" step="0.01" title="1 为关闭；也影响 PCM 扳机"></div></div>
+          <p class="hint">弱信号增强：1 为关闭，最高 4 倍；也影响 PCM 扳机，未经实机验证。</p>
+        </div>
+        <div class="block">
+          <div class="block-head"><h3>扳机 <small class="sub">需开启压力联动</small></h3><label class="switch" aria-label="启用 PCM 扳机映射"><input id="pcm_trigger" type="checkbox"><span></span></label></div>
+          <p class="hint">普通震动兼容：按下扳机后，震动转移到对应扳机，关闭该侧握把；松开后恢复握把。原生 PCM 保持混合输出。</p>
+          <fieldset id="pcm-trigger-fields" class="rows">
+            <div class="row"><label for="pcm_trigger_gain">PCM 音频扳机增益</label><div class="pair"><input id="pcm_trigger_gain-range" aria-label="PCM 音频扳机增益滑块" type="range" min="0.01" max="1" step="0.0001"><input id="pcm_trigger_gain" class="numeric" type="number" min="0.01" max="1" step="0.0001"></div></div>
+            <div class="row"><label for="pcm_rumble_trigger_multiplier">普通震动→扳机倍率</label><div class="pair"><input id="pcm_rumble_trigger_multiplier" class="numeric" type="number" min="0" max="4" step="0.1"><span class="unit">倍</span></div></div>
+            <div class="row"><label for="pcm_trigger_mode">模式</label><select id="pcm_trigger_mode"><option value="linear">线性斜坡</option><option value="auto">自动（二值 / 线性）</option></select></div>
+            <div class="row"><label for="pcm_trigger_motor">马达</label><select id="pcm_trigger_motor"><option value="off">关闭</option><option value="hold">保持</option><option value="pulse">脉冲</option></select></div>
+            <div class="row"><label for="pcm_trigger_motor_release_ms">保持尾音</label><div class="pair"><input id="pcm_trigger_motor_release_ms" class="numeric" type="number" min="0" max="1000" step="1"><span class="unit">毫秒</span></div></div>
+            <div class="row"><label for="pcm_trigger_motor_pulse_ms">脉冲尾音</label><div class="pair"><input id="pcm_trigger_motor_pulse_ms" class="numeric" type="number" min="0" max="1000" step="1"><span class="unit">毫秒</span></div></div>
+          </fieldset>
+            <p class="hint">普通震动握把信号乘以倍率后转移；PCM 音频扳机增益只影响原生 PCM。强度受安全上限限制；0 倍时转移静音，按下侧握把仍关闭。</p>
+
+        </div>
+        <p class="exp">实验性 · 未经硬件验证</p>
+      </section>
+
+      <section class="card"><div class="card-head"><h2>处理与保护</h2></div><div class="two-col processing"><label>自动增益预设<select id="auto_gain" required></select><small>仅实时 DSP 路径</small></label><label>短时测试时长（秒）<input id="default_seconds" type="number" min="1" max="30" step="1" required><small>PCM 持续连接，每 30 秒保存统计</small></label></div><div class="option-row"><label for="pressure_linked"><strong>LT / RT 压力联动</strong><small>按扳机行程门控扳机波形，并压低握把</small></label><label class="switch"><input id="pressure_linked" type="checkbox" aria-label="LT RT 压力联动"><span></span></label></div><div class="option-row"><label for="duty_guard"><strong>持续输出保护</strong><small>握把长时间接近上限时降低输出</small></label><label class="switch"><input id="duty_guard" type="checkbox" aria-label="持续输出保护"><span></span></label></div><div class="option-row"><label for="voice_vad"><strong>人声触觉衰减 <span class="experimental">实验性</span></strong><small>启发式检测，音乐与音效可能误判；建议关闭</small></label><label class="switch"><input id="voice_vad" type="checkbox" aria-label="实验性人声触觉衰减"><span></span></label></div><p id="vad-warning" class="notice" hidden>实验性 VAD：对白未验收，不是人声分离；检测器中断或失更 250 ms 后解除衰减。</p></section>
+      <section class="card"><div class="card-head"><h2>人声过滤强度</h2></div><div class="rows"><div class="row"><label for="voice_filter_profile">档位</label><select id="voice_filter_profile"><option value="balanced">原有档 · 保持既有评分与衰减</option><option value="moderate">适中档 · 保留更多音效</option><option value="strong">加强档 · 深度衰减</option></select></div></div><p class="hint">需先开启“人声触觉衰减”。适中档最低保留 25%，加强档保留 3%；均不是可靠的人声识别，会一并压低音效。</p></section>
+      <section class="card compact"><div class="card-head"><h2>资源与能力</h2><span class="subtle">仅查看已存信息</span></div><dl><dt>音频应用</dt><dd id="application"></dd><dt>校验基线</dt><dd id="baseline"></dd></dl><p class="hint">有线与接收器需各自的基线；官方 Fusion 模式与按游戏自动切换尚未实现。</p><div id="resource-warnings"></div></section>
+      <input id="native_rumble_mode" type="hidden" value="off"><input id="native_rumble_gain" type="hidden" value="0.5">
+      <section class="card"><div class="card-head"><h2>设备状态与基线</h2><button id="baseline-check" type="button" class="secondary small">检查设备</button></div><p class="hint">连接手柄后检查；检查不会启动震动。请先停止游玩并保存修改。</p><p id="baseline-status" class="hint" role="status">尚未检查当前设备。</p><div class="table-wrap"><table id="baseline-diff" hidden><thead><tr><th>项目</th><th>原基线</th><th>当前设备</th><th>结果</th></tr></thead><tbody id="baseline-diff-body"></tbody></table></div><div id="baseline-adopt" hidden><label class="run-confirm"><input id="baseline-confirm" type="checkbox" autocomplete="off"><span>已核对差异，允许更新此配置的基线。</span></label><button id="baseline-update" type="button" class="secondary" disabled>更新此配置基线</button><p class="hint">检查结果 120 秒内有效；更新前会重新核对并保留旧基线。</p></div></section>
+      <details class="card compact"><summary>查看配置 JSON</summary><pre id="json-preview"></pre></details>
+      <div class="actionbar"><div id="status" role="status" aria-live="polite">修改只在保存后写入本机配置。</div><div class="actions"><button type="button" id="validate" class="secondary">校验设置</button><button type="button" id="export" class="secondary">导出 JSON</button><button type="submit" id="save" class="primary">另存为自定义配置</button></div></div>
+      <section id="saved-result" class="card saved" hidden>
+        <h2>运行此配置</h2><p id="saved-path"></p>
+        <p class="notice">启动前请连接手柄、让所选程序出声，并关闭原生手柄震动。命令会采集所选音频并驱动手柄；按 Ctrl+C 停止。</p>
+        <h3>持续游玩命令</h3><p class="hint" id="launch-duration"></p>
+        <pre id="launch-command"></pre><button id="copy-launch-command" type="button" class="primary">复制持续游玩命令</button>
+        <h3>短时测试</h3><p class="hint" id="test-duration"></p>
+        <pre id="test-command"></pre><button id="copy-test-command" type="button" class="secondary">复制短时测试命令</button>
+        <h3>仅检查参数</h3><p class="hint">需要所选音频节点与预设资源；不启动采集或输出。</p>
+        <pre id="inspect-command"></pre><button id="copy-command" type="button" class="secondary">复制检查命令</button>
+      </section>
+    </form>
+    <footer><span>Linux X-Haptics 实验工程 · 显式启动后才采集和输出 · 不写持久配置或固件</span><span id="service-info"></span></footer>
+  </main>
+  <script src="/app.js" defer></script>
+</body>
+</html>

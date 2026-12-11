@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+'use strict';
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const source = fs.readFileSync(path.join(__dirname,'../ui/app.js'),'utf8');
+const start = source.indexOf('function applyPcmParameterSchema(schema) {');
+const end = source.indexOf('\n}',start)+2;
+assert.ok(start >= 0 && end > start);
+const inputs = {pcm_trigger_gain:{min:'0.01',max:'1',step:'0.0001',value:'0.7'},'pcm_trigger_gain-range':{value:'0.7'}};
+const context = {$:id=>inputs[id]};
+vm.createContext(context); vm.runInContext(source.slice(start,end),context);
+context.applyPcmParameterSchema(undefined);
+assert.equal(inputs.pcm_trigger_gain.min,'0.01');
+context.applyPcmParameterSchema({pcm_trigger_gain:{default:.3,ui_minimum:.02,maximum:.9,step:.01}});
+assert.equal(inputs.pcm_trigger_gain.min,'0.02');
+assert.equal(inputs['pcm_trigger_gain-range'].max,'0.9');
+assert.equal(inputs.pcm_trigger_gain.value,'0.7');
+context.applyPcmParameterSchema({pcm_trigger_gain:{default:.3,ui_minimum:2,maximum:1,step:.1}});
+assert.equal(inputs.pcm_trigger_gain.max,'0.9');
+console.log('PCM UI schema compatibility checks passed');

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "purpose": "host-input-audio-selector and settings UI baseline, not the later single-application Moonlight product layout",
+  "created_from": "working UI at 2026-12-08 03:23 Asia/Shanghai, before removing Audio/Sink global mode and reflowing Moonlight-specific controls",
+  "files_sha256": {
+    "app.js": "280dab3fb4f57db84033af723b420ee84484b060d962045627fcc602adb7628a",
+    "index.html": "9374e2949b83e8ea30f384db2f901be872dce810a32e6a0aaeb2bbb58fcf2b42",
+    "style.css": "259d81aaaed8fdee2f6b540c9c6f4d23bc9bc119bf988771d94173917239808e"
+  },
+  "source_modified": false,
+  "capture_or_output_started": false
+}

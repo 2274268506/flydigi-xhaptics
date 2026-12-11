@@ -1,0 +1,77 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Flydigi · 触觉设置</title><link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="/" aria-label="Flydigi 设置首页"><span class="brand-icon">≈</span><span>FLYDIGI<small>LINUX HAPTICS LAB</small></span></a>
+    <div class="sidebar-heading">我的配置 <span id="profile-count">—</span></div>
+    <nav id="profiles" aria-label="选择配置"><p class="muted">正在读取本地配置…</p></nav>
+    <div class="sidebar-foot"><span class="dot"></span> 本地触觉工作台<p>设置保存在这台电脑<br>不自动切换远端游戏配置</p></div>
+  </aside>
+  <main>
+    <header><div><div class="eyebrow">APEX 6 / LOCAL CONTROL</div><h1>触觉控制台</h1><p class="muted">选择声音，调整震感，再开始游玩。</p></div><span id="runtime-badge" class="badge">正在读取运行状态</span></header>
+    <noscript><p class="notice">请启用 JavaScript 以载入和保存本地配置。</p></noscript>
+    <div id="connection-error" class="notice error" hidden></div>
+    <section class="quick-actions" aria-label="常用操作"><button id="reload-profiles" type="button" class="secondary">重新载入配置</button><button id="jump-audio" type="button" class="secondary">选择声音</button><button id="jump-quality" type="button" class="secondary">调整震感</button><button id="jump-baseline" type="button" class="secondary">检查设备基线</button><span id="service-info" class="hint">打开页面不会自动开始输出。</span></section>
+    <section class="context" aria-label="配置边界"><div><span class="mini-label">当前链路</span><strong>游戏音频 → 触觉</strong></div><div><span class="mini-label">样本峰值上限</span><strong>0.06 <small>固定</small></strong></div><div><span class="mini-label">单轮运行限制</span><strong>≤ 30 秒</strong></div><div><span class="mini-label">身份校验</span><strong>每轮启动前执行</strong></div></section>
+    <nav id="workspace-tabs" class="workspace-tabs" aria-label="工作区" hidden><button type="button" data-view="tune" aria-controls="panel-tune">声音与震感</button><button type="button" data-view="processing" aria-controls="panel-processing">过滤与保护</button><button type="button" data-view="device" aria-controls="panel-device">设备与基线</button><button type="button" data-view="diagnostics" aria-controls="panel-diagnostics">运行诊断</button></nav>
+    <section class="card runtime" aria-labelledby="runtime-title">
+      <div class="section-heading"><div><span class="eyebrow">PLAY SESSION</span><h2 id="runtime-title">持续游玩</h2></div><span id="runtime-phase" class="chip" role="status">正在读取</span></div>
+      <p id="runtime-selection" class="hint">先选择已保存的配置。</p>
+      <label class="run-confirm"><input id="rumble-off-confirm" type="checkbox" autocomplete="off"><span>我已关闭实体手柄的原生直连震动，并准备好开始音频触觉输出。</span></label>
+      <label id="native-virtual-confirm-row" class="run-confirm" hidden><input id="native-virtual-confirm" type="checkbox" autocomplete="off"><span>允许临时独占实体按键输入并转发到“Flydigi XHaptics Native Overlay”虚拟手柄；确认游戏原生震动只发给该虚拟手柄。</span></label>
+      <div class="runtime-actions"><button id="runtime-start" class="primary" type="button" disabled>启动持续游玩</button><button id="runtime-stop" class="danger" type="button" disabled>停止输出</button><span id="runtime-start-hint" class="hint">正在读取运行状态…</span></div>
+      <p class="hint">启动后每轮 30 秒、持续循环到停止，轮间可能短暂停顿，长时稳定性尚未验收。保存参数不在线热更新，新监督器检测版本变化后会在下一轮前停止。关闭标签页不停止会话；退出设置服务会请求停止并等待清理。</p>
+      <p id="runtime-error" class="notice error" role="alert" hidden></p>
+      <dl class="runtime-details"><dt>实际运行配置</dt><dd id="runtime-profile">未启动</dd><dt>会话 / 轮次</dt><dd id="runtime-session">—</dd><dt>进程状态</dt><dd id="runtime-process">—</dd></dl>
+      <p class="hint">状态表示进程和记录，不证明机械震感或停止后已安静。其他界面或终端启动的实例，请回原处停止。</p>
+      <details><summary>监督器日志</summary><pre id="runtime-log">暂无本界面运行日志。</pre></details>
+    </section>
+    <section class="card diagnostics" aria-labelledby="diagnostics-title">
+      <div class="section-heading"><div><span class="eyebrow">SIGNAL CHECK</span><h2 id="diagnostics-title">音频与运行诊断</h2></div><button id="refresh-diagnostics" type="button" class="secondary">刷新诊断</button></div>
+      <p class="hint">读取当前播放节点元数据与最近已保存的运行记录，不录音、不打开手柄。峰值为每轮结束后的汇总，不是实时电平，也不代表当前编辑的配置或实际震感。</p>
+      <p id="diagnostics-status" class="meta" role="status" aria-live="polite">正在读取诊断…</p>
+      <div class="diagnostic-metadata"><p id="playback-state"></p><p id="device-state"></p></div>
+      <div id="run-diagnosis" hidden><div class="diagnosis-heading"><h3 id="diagnosis-title"></h3><span id="run-classification" class="chip"></span></div><p id="diagnosis-explanation" class="hint"></p><p id="diagnosis-record" class="meta"></p>
+        <div class="signal-grid"><div><span class="mini-label">采集输入峰值</span><strong id="input-peak">未知</strong><small>渲染器日志 · DSP 前</small></div><div><span class="mini-label">DSP 握把峰值</span><strong id="dsp-peak">未知</strong><small>队列输入 · 混合前</small></div><div><span class="mini-label">握把输出峰值</span><strong id="output-peak">未知</strong><small>混合后 · 编码前</small></div><div><span class="mini-label">扳机输出峰值</span><strong id="trigger-peak">未知</strong><small>混合后 · 编码前</small></div></div>
+        <dl><dt>结束原因</dt><dd id="run-stop"></dd><dt>线级输出</dt><dd id="run-reports"></dd><dt>清理 / RAM</dt><dd id="run-cleanup"></dd><dt>队列 / 写入</dt><dd id="run-timing"></dd></dl>
+        <ul id="diagnostic-notes" class="diagnostic-notes"></ul>
+      </div>
+      <details id="recent-history" hidden><summary>最近记录 · 无法据此证明连续游玩稳定性</summary><p id="run-totals" class="hint"></p><div class="table-scroll"><table><thead><tr><th scope="col">记录</th><th scope="col">类型 / 时长</th><th scope="col">诊断</th><th scope="col">结束原因</th></tr></thead><tbody id="history-body"></tbody></table></div></details>
+      <details id="supervisor-history"><summary>监督会话 · 按会话 ID 关联轮次</summary><p id="session-status" class="hint">正在读取…</p><div class="table-scroll"><table><thead><tr><th scope="col">会话 / 配置</th><th scope="col">状态 / 退出原因</th><th scope="col">轮次（已记录 / 已启动）</th><th scope="col">流循环累计</th><th scope="col">最大流循环间隔</th></tr></thead><tbody id="session-body"></tbody></table></div><p class="hint">流循环累计包含中性样本；轮间隔包含清理、等待和启动，不等同于机械停顿。未记录退出不代表进程仍存活；旧版本记录不补猜会话归属。</p></details>
+    </section>
+    <form id="settings" hidden novalidate>
+      <section class="card identity"><div class="section-heading"><div><span class="eyebrow">PROFILE</span><h2>配置身份</h2></div><div class="profile-actions"><span id="dirty" class="subtle">已载入</span><button type="button" id="delete-profile" class="danger" hidden>删除配置</button></div></div><div class="two-col"><label>显示名称<input id="name" maxlength="100" required autocomplete="off"></label><label>自定义文件名<div class="filename"><input id="slug" pattern="[a-z0-9][a-z0-9_\-]{0,63}" maxlength="64" required autocomplete="off"><span>.json</span></div><small>保存到 profiles/user/，原始配置保留。</small></label></div><p id="base-info" class="meta"></p></section>
+      <div class="settings-grid">
+        <section class="card"><div class="section-heading"><div><span class="eyebrow">AUDIO SOURCE</span><h2>声音来源</h2></div><button id="refresh-audio-sources" type="button" class="secondary">刷新程序 / 设备</button></div><label>采集模式<select id="audio_source_mode"><option value="application">指定声音程序</option><option value="system">全局声音 · 输出设备混音</option></select></label><label>程序 / 输出设备<select id="audio-source-choice"></select></label><input id="playback_application_name" type="hidden"><input id="audio_node_name" type="hidden"><input id="audio_target_serial" type="hidden"><p id="audio-source-status" class="hint" role="status"></p><p class="hint">指定程序只监听所选播放流；全局模式监听所选扬声器或耳机的混音，包含通知等所有送到该设备的声音，不监听麦克风。程序重启后如节点失效，请刷新并重新选择。选择和保存不会开始采集；运行中的来源不会热切换。</p></section>
+        <section class="card"><div class="section-heading"><div><span class="eyebrow">01 / GRIP</span><h2>双握把</h2></div><label class="switch" aria-label="启用握把音频输出"><input id="grip_output" type="checkbox"><span></span></label></div><label>触觉预设<select id="preset" required></select></label><div class="control-heading"><label for="gain">输出增益</label><input id="gain" class="numeric" type="number" min="0.01" max="1" step="0.0001" required></div><input id="gain-range" aria-label="握把输出增益滑块" type="range" min="0.01" max="1" step="0.0001"><div class="scale"><span>0.01 · 轻</span><span>1.00 · 强</span></div><p class="hint">直接设置底层增益，不等同于官方 UI 百分比；最终输出仍限幅到 0.06。关闭握把后握把列发送中性样本（DSP 仍运行）。</p></section>
+        <section class="card"><div class="section-heading"><div><span class="eyebrow">02 / TRIGGER</span><h2>扳机</h2></div><label class="switch" aria-label="启用扳机音频输出"><input id="trigger_output" type="checkbox"><span></span></label></div><p class="hint trigger-hint">启用后由独立 DSP 生成波形；使用时需扣动 L2 / R2。</p><fieldset id="trigger-fields"><label>触觉预设<select id="trigger_preset"></select></label><div class="control-heading"><label for="trigger_gain">输出增益</label><input id="trigger_gain" class="numeric" type="number" min="0.01" max="1" step="0.0001" required></div><input id="trigger_gain-range" aria-label="扳机输出增益滑块" type="range" min="0.01" max="1" step="0.0001"><div class="scale"><span>0.01 · 轻</span><span>1.00 · 强</span></div><label class="route-label">左右路由<select id="trigger_mode"><option value="auto">自动 · 选择较强的一侧</option><option value="both">双侧 · 两侧同时</option><option value="stereo">交替 · 按帧切换左右</option><option value="left">仅左侧</option><option value="right">仅右侧</option></select></label></fieldset></section>
+      </div>
+      <section class="card"><div class="section-heading"><div><span class="eyebrow">03 / PROCESSING</span><h2>处理与保护</h2></div></div><div class="two-col processing"><label>自动增益预设<select id="auto_gain" required></select><small>自动增益仅在实时 DSP 路径生效。</small></label><label>短时测试时长 <span class="muted">（秒）</span><input id="default_seconds" type="number" min="1" max="30" step="1" required><small>仅用于短时测试命令；持续模式固定每轮 30 秒。</small></label></div><div class="option-row"><label for="pressure_linked"><strong>LT / RT 压力联动</strong><small>根据扳机行程门控扳机波形，并压低握把输出。</small></label><label class="switch"><input id="pressure_linked" type="checkbox" aria-label="LT RT 压力联动"><span></span></label></div><div class="option-row"><label for="duty_guard"><strong>持续输出保护</strong><small>握把持续接近上限时，暂时降低输出；不替代长时稳定性验收。</small></label><label class="switch"><input id="duty_guard" type="checkbox" aria-label="持续输出保护"><span></span></label></div><div class="option-row"><label for="voice_vad"><strong>人声触觉衰减 <span class="experimental">实验性</span></strong><small>启发式检测后衰减握把和扳机，音乐与音效可能被误判。默认建议关闭。</small></label><label class="switch"><input id="voice_vad" type="checkbox" aria-label="实验性人声触觉衰减"><span></span></label></div><p id="vad-warning" class="notice" hidden>已启用实验性 VAD。真实对白尚未验收；这不是人声分离。检测器中断或失更 250 ms 后解除衰减。</p></section>
+      <section class="card"><div class="section-heading"><h2>震感质量</h2></div><label>峰值处理<select id="peak_shaping"><option value="hard">原有硬限幅 · 保持现状</option><option value="soft">柔和限幅 · 减少峰值削平（待手感验证）</option></select></label><p class="hint">柔和模式在 0.04 以下保持原样，超过后渐进压缩，握把/扳机仍共同遵守各自 0.06 上限。不抬高弱信号、不增加编码级数、不注入抖动；峰值手感可能变柔，需同场景比较。保存后重启会话生效。</p></section>
+      <section class="card compact"><div class="section-heading"><h2>资源与能力</h2><span class="subtle">仅查看已存信息</span></div><dl><dt>音频应用</dt><dd id="application"></dd><dt>校验基线</dt><dd id="baseline"></dd></dl><p class="hint">有线与接收器需要各自的基线。实验性 FF_RUMBLE 叠加不等同官方 Fusion；完整纯净 / 全感模式与自动按游戏切换尚未实现。</p><div id="resource-warnings"></div></section>
+      <section class="card"><div class="section-heading"><h2>原生叠加 <span class="experimental">暂不可用</span></h2></div><label>握把混合方式<select id="native_rumble_mode"><option value="off">仅音频声感</option><option value="overlay" disabled>原生叠加 · 输入兼容性故障，已禁用</option></select></label><label>原生分量增益<input id="native_rumble_gain" type="number" min="0" max="1" step="0.01" value="0.5"></label><p class="notice">实机启用后实体输入被独占，但未确认游戏识别了虚拟手柄。为避免无法操作，原生叠加已禁用，当前请使用仅音频模式；后端和代理入口同样拒绝启动该功能。</p><p id="native-warning" class="notice" hidden>此旧配置仍启用了不可用的原生叠加。请改为“仅音频声感”并保存后再启动。</p></section>
+      <section class="card"><div class="section-heading"><h2>人声过滤强度</h2></div><label>检测与衰减档位<select id="voice_filter_profile"><option value="balanced">原有档 · 保持既有评分与衰减</option><option value="moderate">适中档 · 保留更多音效</option><option value="strong">加强档 · 深度衰减</option></select></label><p class="hint">需先打开“人声触觉衰减”。适中档沿用较敏感的 30 ms 评分，但提高触发门限、最低保留 25% 震动，保持约 30 ms；加强档最低只留 3%，保持约 100 ms（默认步长10ms）。适中档不等于可靠的人声识别，纯音和音乐仍可能误触发；同期音效会一起压低。</p></section>
+      <section class="card"><div class="section-heading"><h2>设备状态与基线</h2><button id="baseline-check" type="button" class="secondary">只读检查当前设备</button></div><p class="hint">先停止输出并保存编辑，再点检查。读取身份、配置校验值及 RAM，两次一致后展示差异；不会采集音频、驱动马达或写入手柄设置。设备变化不自动接受，预置配置需先另存为自定义。</p><p id="baseline-status" class="hint" role="status">尚未检查当前设备。</p><div class="table-wrap"><table id="baseline-diff" hidden><thead><tr><th>项目</th><th>原基线</th><th>当前设备</th><th>结果</th></tr></thead><tbody id="baseline-diff-body"></tbody></table></div><label class="run-confirm"><input id="baseline-confirm" type="checkbox" autocomplete="off"><span>我已核对上述差异，确认当前设备配置变化符合预期，允许只更新所选自定义配置的本地基线。</span></label><button id="baseline-update" type="button" class="secondary" disabled>确认更新所选配置基线</button><p class="hint">预览有效期120秒；确认前再次读取，设备或文件变化即拒绝。保留旧快照及更新前配置；不会修改其他配置或自动开始输出。</p></section>
+      <details class="card compact"><summary>查看配置 JSON</summary><pre id="json-preview"></pre></details>
+      <div class="actionbar"><div id="status" role="status" aria-live="polite">修改只在保存后写入本机配置。</div><div class="actions"><button type="button" id="validate" class="secondary">校验设置</button><button type="button" id="export" class="secondary">导出 JSON</button><button type="submit" id="save" class="primary">另存为自定义配置</button></div></div>
+      <section id="saved-result" class="card saved" hidden>
+        <h2>运行此配置</h2><p id="saved-path"></p>
+        <p class="notice">启动前请连接手柄、让所选程序或输出设备播放声音，并关闭相关程序的原生手柄震动。运行命令会采集所选音频并驱动手柄。持续模式每轮清理并重新校验，轮间可能短暂停顿；整体长时稳定性尚未验收。按 Ctrl+C 停止。</p>
+        <h3>持续游玩命令</h3><p class="hint" id="launch-duration"></p>
+        <pre id="launch-command"></pre><button id="copy-launch-command" type="button" class="primary">复制持续游玩命令</button>
+        <h3>短时测试</h3><p class="hint" id="test-duration"></p>
+        <pre id="test-command"></pre><button id="copy-test-command" type="button" class="secondary">复制短时测试命令</button>
+        <h3>仅检查参数</h3><p class="hint">需要所选音频节点及可访问的预设资源；不启动采集或输出。</p>
+        <pre id="inspect-command"></pre><button id="copy-command" type="button" class="secondary">复制检查命令</button>
+      </section>
+    </form>
+    <footer>Linux X-Haptics 实验工程 <span>显式启动后才采集和输出 · 不写持久配置或固件</span></footer>
+  </main>
+  <script src="/app.js" defer></script>
+</body>
+</html>

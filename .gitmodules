@@ -1,0 +1,6 @@
+[submodule "reference/ApexSenseBridge-Linux"]
+	path = reference/ApexSenseBridge-Linux
+	url = https://github.com/RafaelDiasCampos/ApexSenseBridge-Linux.git
+[submodule "reference/openflydigi"]
+	path = reference/openflydigi
+	url = https://github.com/mkaliaha/openflydigi.git
