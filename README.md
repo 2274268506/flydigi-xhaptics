@@ -1,5 +1,7 @@
 # Flydigi APEX 6 Pro Linux X-Haptics bring-up
 
+> **Windows 主机部署与当前改动**：请先阅读 [主机配置说明](docs/windows-host-setup.md)。下文包含历史开发记录，旧状态不代表当前部署情况。
+
 接手开发先读 [当前交接文档](HANDOFF.md)；新会话可复制 [交接提示词](HANDOFF_PROMPT.md)。
 
 已接通本机连续实时 PipeWire→Go DSP→握把，并在 Moonlight VRR 串流《漫威蜘蛛侠 2》时完成两轮 10 秒实测。用户确认增益 0.3 的震感可接受、游戏输入正常、结束后安静。后续本机记录已验证扳机输出（需扣动 L2/R2）、压力联动、监督循环和设备热重连，并有接收器运行记录。当前仍是单次不超过 30 秒的实验工具集；原生震动单一拥有者/Fusion、可靠人声检测及官方全模式效果尚未完成。
