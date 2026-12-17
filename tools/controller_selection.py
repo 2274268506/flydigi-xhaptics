@@ -10,6 +10,7 @@ import fcntl
 import os
 from pathlib import Path
 import struct
+import time
 
 from readonly_snapshot import ReadOnly
 from flydigi import device, gpa6
@@ -89,11 +90,23 @@ def choose_identity(observations, baseline):
     return selected['path']
 
 
+def read_identity_ready(protocol, attempts=3, delay=.2):
+    """Retry only read-only identity timeouts; never accept a different identity."""
+    for attempt in range(attempts):
+        try:
+            return protocol.info(), protocol.uid()
+        except gpa6.ReplyTimeout:
+            if attempt + 1 == attempts:
+                raise
+            time.sleep(delay)
+
+
 def inspect(ctrl):
     check_open_fd(ctrl)
     protocol = gpa6.Protocol(ReadOnly(ctrl))
+    info, uuid = read_identity_ready(protocol)
     return {'path': ctrl.path, 'physical': physical_device(ctrl.path),
-            'info': protocol.info(), 'uuid': protocol.uid()}
+            'info': info, 'uuid': uuid}
 
 
 @contextmanager

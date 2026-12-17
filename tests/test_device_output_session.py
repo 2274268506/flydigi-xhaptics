@@ -42,6 +42,25 @@ class Lifecycle(unittest.TestCase):
             with self.session.output(): pass
         with self.assertRaises(ValueError): self.session.verify()
 
+    def test_final_identity_timeout_recovers_before_any_output(self):
+        from flydigi.gpa6 import ReplyTimeout
+        self.protocol.info.side_effect = [ReplyTimeout('no reply'), self.info]
+        with patch('controller_selection.time.sleep'):
+            self.session.verify()
+        self.assertEqual(self.session.phase, 'verified')
+        self.audit.send.assert_not_called()
+        self.assertFalse(self.audit.admitted)
+
+    def test_final_identity_change_after_timeout_still_refuses(self):
+        from flydigi.gpa6 import ReplyTimeout
+        self.protocol.info.side_effect = [ReplyTimeout('no reply'), self.info]
+        self.protocol.uid.return_value = 'another-device'
+        with patch('controller_selection.time.sleep'), self.assertRaises(module.SessionError):
+            self.session.verify()
+        self.assertEqual(self.session.phase, 'failed')
+        self.audit.send.assert_not_called()
+        self.assertFalse(self.audit.admitted)
+
     def test_identity_failure_never_admits_or_writes(self):
         self.checks['uuid_matches'] = False
         with self.assertRaises(module.SessionError) as raised: self.session.verify()

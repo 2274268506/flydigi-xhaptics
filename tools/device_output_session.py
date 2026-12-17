@@ -7,7 +7,7 @@ and never reuses admission or restore frames for a second output lifetime.
 from contextlib import contextmanager
 import time
 
-from controller_selection import identity_matches
+from controller_selection import identity_matches, read_identity_ready
 from grip_probe import read_preflight_verified, read_ram_verified, read_ram_after, cleanup_output
 from session_errors import SessionError
 
@@ -38,8 +38,9 @@ class DeviceOutputSession:
                                    '); output refused. Stop output and use the UI read-only baseline comparison; no automatic acceptance.', fields=changed)
             self.before = read_ram_verified(self.protocol, dict(self.baseline, ram={'6': self.baseline['ram']['6']}))
             self.ctrl.check_connected()
-            if (self.protocol.uid() != self.baseline['uid_before'] or
-                    not identity_matches(self.protocol.info(), self.baseline['info']) or
+            current_info, current_uuid = read_identity_ready(self.protocol)
+            if (current_uuid != self.baseline['uid_before'] or
+                    not identity_matches(current_info, self.baseline['info']) or
                     list(self.protocol.config_state())[0] != self.baseline['status_before'][0]):
                 raise SessionError('device_changed_during_admission', 'Device state changed (identity or active slot during RAM check); output refused.')
             checks['configuration_checksum_mismatch'] = state != self.baseline['status_before']

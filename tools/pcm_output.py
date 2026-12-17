@@ -38,7 +38,7 @@ def deliver_pcm(consumer, seconds, stopped, result, emit=None, mixer=None, press
         if stopped():
             result['stop_reason'] = 'signal_before_output'
             return
-        if time.monotonic() > deadline:
+        if time.monotonic() > deadline and not result.get('pcm_continuous'):
             raise TimeoutError('No bounded PCM prefill within ' + str(getattr(consumer, 'prefill_wait', 2.0)) + ' seconds; consumer '
                                + str(consumer.stats) + ' ready=' + str(len(feed.ready)))
     started = time.monotonic()

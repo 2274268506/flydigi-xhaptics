@@ -223,6 +223,18 @@ class FakePressure:
 
 
 class PcmTrigger(unittest.TestCase):
+    def test_continuous_prefill_can_wait_past_deadline_and_stop(self):
+        from unittest.mock import Mock
+        consumer = Mock()
+        consumer.feed.ready = []
+        consumer.prefill_wait = -1  # Deadline already expired.
+        result = {'pcm_continuous': True}
+        lg.deliver_pcm(consumer, 30, Mock(side_effect=[False, False, True]), result)
+        self.assertEqual(consumer.poll.call_count, 3)
+        self.assertEqual(result['stop_reason'], 'signal_before_output')
+        with self.assertRaises(TimeoutError):
+            lg.deliver_pcm(consumer, 30, lambda: False, {})
+
     def test_rumble_trigger_multiplier_scales_only_fallback_and_remains_capped(self):
         from trigger_route import TriggerRouter
         from unittest.mock import Mock

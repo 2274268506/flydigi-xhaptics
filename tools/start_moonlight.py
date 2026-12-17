@@ -18,6 +18,7 @@ from audio_sources import source_settings, resolve_source
 from native_proxy import require_overlay_available
 from haptic_quality import MODES as PEAK_SHAPING_MODES
 from safety_limits import SAMPLE_CAP
+from dsp_content import read_mode
 from dsp_mix_policy import from_profile as dsp_policy_from_profile
 from trigger_policy import trigger_mode_args as pcm_trigger_mode_args, independent_dsp_profile
 from pcm_parameters import GRIP_GAIN, GRIP_BOOST, TRIGGER_GAIN, RUMBLE_TRIGGER_MULTIPLIER, DSP_TRIGGER_MULTIPLIER
@@ -216,6 +217,7 @@ def build_command(profile, nodes, run=False, rumble_off=False, seconds=None, *,
     grip_enabled = profile.get('grip_output', True)
     if not isinstance(grip_enabled, bool):
         raise ValueError('grip_output must be a boolean')
+    cmd += ['--dsp-content-mode', read_mode(profile)]
     cmd += trigger_args
     if pressure_linked:
         cmd.append('--pressure-linked')

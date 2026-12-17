@@ -27,6 +27,7 @@ from motor_transport import LiveTransport, live_report_allowed
 from device_output_session import DeviceOutputSession
 from pcm_telemetry import pcm_status_snapshot, publish_pcm_status, pcm_status_writer
 from session_errors import SessionError
+from dsp_content import ContentFilter
 from pcm_parameters import TRIGGER_GAIN, RUMBLE_TRIGGER_MULTIPLIER
 from pcm_output import deliver_pcm, GRIP_PREFILL
 from output_accounting import record_completed_frame
@@ -272,6 +273,8 @@ def deliver(worker, queue, monitor, seconds, gain, stopped, result, emit=None, m
         TRIGGER_GAIN.validate(gain)
         TRIGGER_GAIN.validate(trigger_gain)
         RUMBLE_TRIGGER_MULTIPLIER.validate(pcm_rumble_trigger_multiplier)
+    content_grip = ContentFilter(result.get('dsp_content_mode', 'game'))
+    content_trigger = ContentFilter(result.get('dsp_content_mode', 'game'))
     os.set_blocking(worker.stdout.fileno(), False)
     if trigger_worker is not None:
         os.set_blocking(trigger_worker.stdout.fileno(), False)
@@ -391,12 +394,12 @@ def deliver(worker, queue, monitor, seconds, gain, stopped, result, emit=None, m
         if voice_gate is not None:
             drain_voice(voice_gate, now)
         voice_gain_now = voice_gate.gain_at(now) if voice_gate is not None else 1.0
-        pairs = queue.take(now, gain)
+        pairs = content_grip.process(queue.take(now, gain))
         if mixer is not None:
             pairs = mixer.mix(pairs, now)
         if duty is not None:
             pairs = [duty.apply(left, right, now) for left, right in pairs]
-        tpairs = trigger_queue.take(now, trigger_gain) if trigger_queue is not None else None
+        tpairs = content_trigger.process(trigger_queue.take(now, trigger_gain)) if trigger_queue is not None else None
         native_pairs = getattr(mixer, 'last_carrier_pairs', [(0.0, 0.0)] * 8)
         transfer_native = native_trigger_transfer and any(left or right for left, right in native_pairs)
         if transfer_native:
@@ -535,6 +538,7 @@ def main():
     parser.add_argument('--grip-source', choices=('dsp', 'pcm'), default='dsp',
                         help='Grip sample source; pcm is refused until a live PCM feed is connected')
     parser.add_argument('--dsp-mix-policy', choices=('overlay', 'audio_first', 'native_first'), default='overlay')
+    parser.add_argument('--dsp-content-mode', choices=('game', 'music', 'movie'), default='game')
     parser.add_argument('--native-rumble-gain', type=float, default=.5)
     parser.add_argument('--native-rumble-socket', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--trigger-preset', type=Path, help='Second DSP preset for the trigger column; requires an independent capture of the same stream')
@@ -781,6 +785,7 @@ def run_session(args, parser):
               'moonlight_rumble_off_asserted': args.moonlight_rumble_off,
               'cleanup_errors': [], 'ram_unchanged': None,
               'timing_limit': 'Receipt/host scheduler times; no graph timestamps or measured audio-to-mechanical latency'}
+    result['dsp_content_mode'] = args.dsp_content_mode
     grip_enabled = not args.no_grip
     result['native_trigger_transfer'] = native_transfer
     if native_transfer:

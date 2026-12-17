@@ -3,6 +3,7 @@
 """Loopback profile editor and explicit, confirmed supervisor start/stop UI."""
 from safety_limits import SAMPLE_CAP
 from pcm_parameters import NUMERIC_OPTIONS
+from dsp_content import read_mode
 from dsp_mix_policy import from_profile as dsp_policy_from_profile
 from trigger_policy import independent_dsp_profile
 import argparse
@@ -49,7 +50,7 @@ BOOLEAN_FIELDS = ('grip_output', 'trigger_output', 'pressure_linked', 'duty_guar
 # PCM trigger keys are optional: absent from a request means "leave the profile value as is".
 OPTIONAL_PCM_FIELDS = {'pcm_rumble_trigger_multiplier', 'pcm_rumble_fallback', 'pcm_grip_gain', 'pcm_grip_boost', 'pcm_trigger', 'pcm_trigger_gain', 'pcm_trigger_mode', 'pcm_trigger_motor',
                        'pcm_trigger_motor_release_ms', 'pcm_trigger_motor_pulse_ms'}
-OPTIONAL_PCM_FIELDS |= {'dsp_mix_policy', 'dsp_rumble_trigger', 'dsp_rumble_trigger_gain', 'dsp_rumble_trigger_multiplier',
+OPTIONAL_PCM_FIELDS |= {'dsp_content_mode', 'dsp_mix_policy', 'dsp_rumble_trigger', 'dsp_rumble_trigger_gain', 'dsp_rumble_trigger_multiplier',
                         'dsp_rumble_trigger_mode', 'dsp_rumble_trigger_motor',
                         'dsp_rumble_trigger_motor_release_ms', 'dsp_rumble_trigger_motor_pulse_ms'}
 from trigger_policy import PCM_TRIGGER_MODES, PCM_TRIGGER_MOTORS
@@ -218,6 +219,7 @@ class ProfileStore:
         profile = dict(independent_dsp_profile(base), **values)
         # Accepted from older clients, but no longer an active output setting.
         profile.pop('dsp_rumble_trigger_gain', None)
+        read_mode(profile)
         dsp_policy_from_profile(profile)
         source_settings(profile)
         # Original records may have narrower acceptance. Custom settings do not

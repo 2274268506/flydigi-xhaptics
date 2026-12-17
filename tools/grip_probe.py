@@ -19,7 +19,7 @@ import time
 
 from readonly_snapshot import ROOT, ReadOnly, allowed
 from flydigi import device, gpa6
-from controller_selection import open_verified_controller, identity_matches, identity_comparison
+from controller_selection import open_verified_controller, identity_matches, identity_comparison, read_identity_ready
 from session_errors import SessionError
 
 
@@ -70,7 +70,7 @@ def read_preflight_verified(ctrl, protocol, baseline, attempts=6, delay=2.0, acc
     observations = []
     for attempt in range(attempts):
         ctrl.check_connected()
-        info, uid = protocol.info(), protocol.uid()
+        info, uid = read_identity_ready(protocol)
         state = list(protocol.config_state())
         checks = {'uuid_matches': uid == baseline['uid_before'],
                   'configuration_before': baseline['status_before'], 'configuration_current': state,

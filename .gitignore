@@ -6,3 +6,6 @@ __pycache__/
 .kilo/
 profiles/user/
 *.pyc
+
+# Locally supplied DSP resources
+resources-local/

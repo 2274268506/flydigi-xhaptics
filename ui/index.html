@@ -63,9 +63,9 @@
       <section class="card identity"><div class="card-head"><h2>配置身份</h2><div class="profile-actions"><span id="dirty" class="subtle">已载入</span><button type="button" id="delete-profile" class="danger small" hidden>删除配置</button></div></div><div class="two-col"><label>显示名称<input id="name" maxlength="100" required autocomplete="off"></label><label>自定义文件名<div class="filename"><input id="slug" pattern="[a-z0-9][a-z0-9_\-]{0,63}" maxlength="64" required autocomplete="off"><span>.json</span></div></label></div><p id="base-info" class="meta"></p></section>
 
       <section class="card" id="card-audio">
-        <div class="card-head"><h2>声音来源</h2><span class="tag">仅监听所选程序，不录麦克风</span><button id="refresh-audio-sources" type="button" class="secondary small">刷新</button></div>
+        <div class="card-head"><h2>声音来源</h2><span class="tag">监听所选程序播放流</span><button id="refresh-audio-sources" type="button" class="secondary small">刷新</button></div>
         <div class="rows">
-          <div class="row"><label for="audio_source_mode">来源</label><select id="audio_source_mode"><option value="application">指定程序播放流（仅 Moonlight）</option></select></div>
+          <div class="row"><label for="audio_source_mode">来源</label><select id="audio_source_mode"><option value="application">指定程序播放流</option></select></div>
           <div class="row"><label for="audio-source-choice">播放流</label><select id="audio-source-choice"></select></div>
         </div>
         <input id="playback_application_name" type="hidden"><input id="audio_node_name" type="hidden"><input id="audio_target_serial" type="hidden">
@@ -78,7 +78,9 @@
       </section>
 
       <section class="card" id="card-dsp">
-        <div class="card-head"><h2>DSP 输出</h2><span class="tag">本地合成 · --grip-source dsp</span></div>
+        <div class="card-head"><h2>DSP 输出</h2><span class="tag">本地音频合成</span></div>
+        <div class="rows"><div class="row"><label for="dsp_content_mode">内容模式</label><select id="dsp_content_mode"><option value="game">游戏</option><option value="music">音乐</option><option value="movie">电影</option></select></div></div>
+        <p class="hint">音乐：降低持续强震；电影：偏低频冲击并抑制持续轰鸣。先在声音来源选择正在播放的程序，使用普通 DSP 启动。手感待实机验证。</p>
         <div class="block">
           <div class="block-head"><h3>握把</h3><label class="switch" aria-label="启用握把音频输出"><input id="grip_output" type="checkbox"><span></span></label></div>
           <div class="rows">

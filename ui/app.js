@@ -11,7 +11,7 @@ history.replaceState(null, '', location.pathname); // keep the token in memory, 
 const fields = ['name', 'preset', 'auto_gain', 'gain', 'default_seconds', 'grip_output', 'trigger_output',
   'trigger_preset', 'trigger_gain', 'trigger_mode', 'pressure_linked', 'duty_guard', 'voice_vad',
   'audio_source_mode', 'playback_application_name', 'audio_node_name', 'audio_target_serial',
-  'dsp_mix_policy', 'native_rumble_mode', 'native_rumble_gain', 'peak_shaping', 'voice_filter_profile',
+  'dsp_content_mode', 'dsp_mix_policy', 'native_rumble_mode', 'native_rumble_gain', 'peak_shaping', 'voice_filter_profile',
   'pcm_rumble_fallback', 'pcm_grip_gain', 'pcm_grip_boost', 'pcm_rumble_trigger_multiplier', 'pcm_trigger', 'pcm_trigger_gain', 'pcm_trigger_mode', 'pcm_trigger_motor',
   'pcm_trigger_motor_release_ms', 'pcm_trigger_motor_pulse_ms',
   'dsp_rumble_trigger', 'dsp_rumble_trigger_multiplier', 'dsp_rumble_trigger_mode', 'dsp_rumble_trigger_motor', 'dsp_rumble_trigger_motor_release_ms', 'dsp_rumble_trigger_motor_pulse_ms'];
@@ -606,7 +606,7 @@ function selectProfile(record) {
     if (booleans.has(field)) $(field).checked = profile[field] === undefined ? (field === 'grip_output' || field === 'pcm_rumble_fallback') : !!profile[field];
     else $(field).value = profile[field] ?? state.pcm_parameters?.[field]?.default ?? (field === 'trigger_gain' ? 0.5333 : field === 'trigger_mode' ? 'auto' :
       field === 'audio_source_mode' ? 'application' : field === 'audio_target_serial' ? 0 :
-      field === 'dsp_mix_policy' ? 'overlay' : field === 'native_rumble_mode' ? 'off' : field === 'native_rumble_gain' ? .5 :
+      field === 'dsp_content_mode' ? 'game' : field === 'dsp_mix_policy' ? 'overlay' : field === 'native_rumble_mode' ? 'off' : field === 'native_rumble_gain' ? .5 :
       field === 'peak_shaping' ? 'hard' : field === 'voice_filter_profile' ? 'balanced' :
       field === 'pcm_grip_gain' ? 0.3 : field === 'pcm_grip_boost' || field === 'pcm_rumble_trigger_multiplier' ? 1 : field === 'pcm_trigger_gain' ? 0.3 : field === 'pcm_trigger_mode' || field === 'dsp_rumble_trigger_mode' ? 'linear' :
       field === 'pcm_trigger_motor' || field === 'dsp_rumble_trigger_motor' ? 'off' : field === 'pcm_trigger_motor_release_ms' || field === 'dsp_rumble_trigger_motor_release_ms' ? 150 :
