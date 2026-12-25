@@ -20,7 +20,7 @@ from haptic_pcm_record import HEADER, decode_packet, PcmPacketError  # noqa: E40
 from moonlight_feedback import open_forward  # noqa: E402
 from pcm_grip_map import PcmFeed  # noqa: E402
 from pcm_source import SourcePolicy
-from feedback_protocol import validate_grip_event, rejection_reason
+from feedback_protocol import local_uid, validate_grip_event, rejection_reason
 
 
 class PcmLiveConsumer:
@@ -49,6 +49,9 @@ class PcmLiveConsumer:
                 raise ValueError('inherited PCM socket does not match the private endpoint')
         if direct:
             self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+        self._init_mapping(pcm_gain, shaping, rumble_fallback)
+
+    def _init_mapping(self, pcm_gain, shaping, rumble_fallback):
         self.feed = PcmFeed(pcm_gain, shaping)
         self.stats = {'accepted': 0, 'rejected': 0, 'frames': 0, 'nonzero_packets': 0,
                       'last_accepted_monotonic_ns': None, 'reject_reasons': {}}
@@ -77,7 +80,7 @@ class PcmLiveConsumer:
             if not self.rumble_fallback:
                 return
             try:
-                event = validate_grip_event(raw, os.getuid(), credential_pid, self.player, now_ns, self.rumble_sequences)
+                event = validate_grip_event(raw, local_uid(), credential_pid, self.player, now_ns, self.rumble_sequences)
                 if event is not None:
                     self.rumble = (event['low'], event['high'], event['expiry_monotonic_ns'])
                     if self.source == 'rumble' and (not (event['low'] or event['high']) or now_ns >= self.rumble[2]):
@@ -96,7 +99,7 @@ class PcmLiveConsumer:
             self.stats['credential_mismatch'] = self.stats.get('credential_mismatch', 0) + 1
             return
         try:
-            meta, payload = decode_packet(raw, os.getuid(), sender, self.player, now_ns)
+            meta, payload = decode_packet(raw, local_uid(), sender, self.player, now_ns)
         except PcmPacketError as exc:
             self._reject(exc.reason)
             self.stats['last_reject_age_ms'] = round((now_ns - HEADER.unpack_from(raw)[7]) / 1e6, 1)

@@ -86,8 +86,8 @@ def pcm_status_writer(path, consumer, session_id, cycle, done, result):
         while not done.is_set():
             snapshot = consumer.telemetry_snapshot
             try:
-                if path.with_name('observer-enabled').exists():
-                    atomic_json(path, snapshot)
+                # Basic consumer health is independent of optional observation.
+                atomic_json(path, snapshot)
             except (OSError, ValueError):
                 live_errors += 1
             now = time.monotonic()

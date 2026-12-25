@@ -34,3 +34,14 @@ assert.equal(context.pcmSourceText({state:'waiting',source:'rumble'}), '普通�
 assert.equal(context.pcmSourceText({state:'interrupted',source:'rumble'}), '普通震动回退');
 assert.equal(context.pcmSourceText({state:'unavailable',source:'rumble'}), '实时 PCM 状态不可用');
 assert.equal(context.pcmSourceText({state:'receiving_zero',source:'pcm'}), '收到有效零内容 PCM');
+
+const diagnosisStart = source.indexOf('function signalDiagnosis(');
+const diagnosisEnd = source.indexOf('function pcmSourceText', diagnosisStart);
+vm.runInContext(source.slice(diagnosisStart, diagnosisEnd), context);
+const diagnose = live => context.signalDiagnosis({active:true,grip_source:'pcm',phase:'running',pcm_live:live});
+assert.match(diagnose({state:'waiting',source:'rumble'}), /普通震动兼容/);
+assert.match(diagnose({state:'receiving_zero',source:'pcm'}), /内容为零/);
+assert.match(diagnose({state:'unavailable'}), /不能据此判断/);
+assert.match(diagnose({state:'waiting',accepted:0,rejected:2}), /校验拒绝/);
+assert.match(context.signalDiagnosis({active:true,phase:'waiting_device'}), /手柄/);
+assert.equal(context.signalDiagnosis({active:false,phase:'stopped'}), '');

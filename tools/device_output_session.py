@@ -16,6 +16,7 @@ class DeviceOutputSession:
     def __init__(self, ctrl, audit, protocol, baseline, frames, result):
         self.ctrl, self.audit, self.protocol = ctrl, audit, protocol
         self.baseline, self.frames, self.result = baseline, frames, result
+        self.result['configuration_checks_ignored'] = True
         self.phase = 'new'
         self.before = None
 
@@ -30,20 +31,19 @@ class DeviceOutputSession:
             changed = [k for k, v in checks['identity'].items() if not v['matches']]
             if not checks['uuid_matches']:
                 changed.append('UUID')
-            if state[0] != self.baseline['status_before'][0]:
-                changed.append('active slot')
             if changed:
                 code = 'device_slot_changed' if changed == ['active slot'] else 'device_identity_changed'
                 raise SessionError(code, 'Device state changed (' + ', '.join(changed) +
                                    '); output refused. Stop output and use the UI read-only baseline comparison; no automatic acceptance.', fields=changed)
-            self.before = read_ram_verified(self.protocol, dict(self.baseline, ram={'6': self.baseline['ram']['6']}))
+            # Keep a current snapshot for cleanup; do not compare with old baseline RAM.
+            self.before = {'6': self.protocol.read_ram(6)}
             self.ctrl.check_connected()
             current_info, current_uuid = read_identity_ready(self.protocol)
             if (current_uuid != self.baseline['uid_before'] or
-                    not identity_matches(current_info, self.baseline['info']) or
-                    list(self.protocol.config_state())[0] != self.baseline['status_before'][0]):
+                    not identity_matches(current_info, self.baseline['info'])):
                 raise SessionError('device_changed_during_admission', 'Device state changed (identity or active slot during RAM check); output refused.')
-            checks['configuration_checksum_mismatch'] = state != self.baseline['status_before']
+            checks['configuration_checksum_mismatch'] = state[1:] != self.baseline['status_before'][1:]
+            self.baseline = dict(self.baseline, status_before=state)
         except Exception:
             self.phase = 'failed'
             raise

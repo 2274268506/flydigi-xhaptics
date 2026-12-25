@@ -200,6 +200,8 @@ function runtimeButtons() {
 }
 function renderRuntime(snapshot) {
   runtimeState = snapshot; runtimeKnown = true;
+  $('runtime-signal-hint').textContent = signalDiagnosis(snapshot);
+  $('runtime-signal-hint').hidden = !$('runtime-signal-hint').textContent;
   $('moonlight-open').disabled = runtimeBusy;
   const clients = snapshot.moonlight_clients || [];
   $('moonlight-open-status').textContent = clients.length ?
@@ -337,6 +339,27 @@ async function pollRuntime() {
   setTimeout(pollRuntime,1000);
 }
 const peak = value => typeof value === 'number' && Number.isFinite(value) ? value.toPrecision(4) : '未知';
+
+function signalDiagnosis(snapshot) {
+  if (!snapshot.active) {
+    if (snapshot.phase === 'error') return '输出已停止，请查看下方错误和最近运行记录。';
+    return '';
+  }
+  if (snapshot.phase === 'waiting_device') return '尚未识别到手柄：检查 USB／接收器连接和手柄电源。';
+  if (snapshot.phase === 'settling') return '手柄已出现，正在等待就绪并核对身份。';
+  if (snapshot.phase === 'recovering') return '上次输出已结束，正在按重试规则恢复。';
+  if (snapshot.phase === 'waiting_stream') return '尚未找到所选程序的播放流，请开始播放声音。';
+  if (['stopping','finishing'].includes(snapshot.phase)) return '正在停止并清理输出。';
+  if (snapshot.grip_source !== 'pcm') return '';
+  const live = snapshot.pcm_live;
+  if (!live || live.state === 'unavailable') return '实时信号状态暂不可用，不能据此判断没有震动。';
+  if (live.source === 'rumble') return '正在使用普通震动兼容；没有原生 PCM 不代表连接故障。';
+  if (live.state === 'receiving_zero') return '已收到有效 PCM，但内容为零；当前触觉输入静音。';
+  if (live.state === 'receiving_nonzero') return '已收到非零 PCM；接收正常，不代表马达已实际震动。';
+  if (live.state === 'interrupted') return 'PCM 已暂时中断；检查串流是否仍连接，普通震动可按配置回退。';
+  if ((live.rejected ?? 0) > 0 && live.accepted === 0) return '数据曾被校验拒绝，请在运行详情查看拒绝原因。';
+  return '尚未收到有效触觉数据；请确认串流连接并触发游戏反馈。游戏可能仅支持普通震动。';
+}
 
 function pcmSourceText(live) {
   const labels = {waiting:'等待首个有效 PCM 包', receiving_zero:'收到有效零内容 PCM',

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """PCM scheduling and motor-frame processing, without device ownership."""
 import time
+import os
 from pcm_telemetry import publish_pcm_status
 from pressure_mix import apply as apply_pressure, gains as pressure_gains, transfer as transfer_pressure
 from trigger_mode import pair_gains
@@ -17,7 +18,7 @@ def deliver_pcm(consumer, seconds, stopped, result, emit=None, mixer=None, press
                 duty=None, dyn=None, grip_enabled=True, frame_log=None, trigger_enabled=False,
                 trigger_gain=TRIGGER_GAIN.default, trigger_mode='both', trigger_router=None, pressure_kwargs=None,
                 normalizer=None, envelope=None, trigger_selectors=None, trigger_motors=None,
-                rumble_trigger_multiplier=RUMBLE_TRIGGER_MULTIPLIER.default):
+                rumble_trigger_multiplier=RUMBLE_TRIGGER_MULTIPLIER.default, dsp_feed=None):
     """Schedule mapped PCM/rumble blocks and pressure-gated trigger output.
 
     Device admission and cleanup belong to DeviceOutputSession. This loop only
@@ -27,21 +28,24 @@ def deliver_pcm(consumer, seconds, stopped, result, emit=None, mixer=None, press
     if trigger_selectors is not None and trigger_motors is not None:
         raise ValueError('trigger_selectors and trigger_motors are mutually exclusive')
     RUMBLE_TRIGGER_MULTIPLIER.validate(rumble_trigger_multiplier)
+    # Python 3.12 on Windows uses a coarse uptime clock for monotonic().
+    clock = time.perf_counter if os.name == 'nt' else time.monotonic
+    poll_until = getattr(consumer, "poll_until", None)
     feed = consumer.feed
-    result['grip_source'] = 'pcm'
+    result['grip_source'] = 'dsp' if dsp_feed is not None else 'pcm'
     if trigger_enabled and (pressure is None or trigger_router is None):
         raise ValueError('PCM trigger output requires pressure gating (--pressure-linked) and a trigger router')
     TRIGGER_GAIN.validate(trigger_gain)
-    deadline = time.monotonic() + getattr(consumer, 'prefill_wait', 2.0)
+    deadline = clock() + getattr(consumer, 'prefill_wait', 2.0)
     while len(feed.ready) < GRIP_PREFILL:
         consumer.poll(timeout=0.005)
         if stopped():
             result['stop_reason'] = 'signal_before_output'
             return
-        if time.monotonic() > deadline and not result.get('pcm_continuous'):
+        if clock() > deadline and not result.get('pcm_continuous'):
             raise TimeoutError('No bounded PCM prefill within ' + str(getattr(consumer, 'prefill_wait', 2.0)) + ' seconds; consumer '
                                + str(consumer.stats) + ' ready=' + str(len(feed.ready)))
-    started = time.monotonic()
+    started = clock()
     result['stream_start_monotonic_ns'] = time.monotonic_ns()
     result['reports_sent'] = result['nonzero_reports'] = result['float_nonzero_blocks'] = 0
     result['max_host_lateness_ms'] = result['output_peak'] = 0.0
@@ -49,7 +53,7 @@ def deliver_pcm(consumer, seconds, stopped, result, emit=None, mixer=None, press
     print('LIVE_STREAM_BEGIN', flush=True)
     count = 0
     while True:
-        now = time.monotonic()
+        now = clock()
         if stopped():
             result['stop_reason'] = 'signal'
             break
@@ -58,7 +62,10 @@ def deliver_pcm(consumer, seconds, stopped, result, emit=None, mixer=None, press
             break
         target = started + count * TICK_SECONDS
         if now < target:
-            consumer.poll(timeout=min(target - now, TICK_SECONDS))
+            if poll_until is None:
+                consumer.poll(timeout=min(target - now, TICK_SECONDS))
+            else:
+                poll_until(target)
             continue
         lateness = now - target
         result['max_host_lateness_ms'] = max(result['max_host_lateness_ms'], lateness * 1000)
@@ -66,7 +73,8 @@ def deliver_pcm(consumer, seconds, stopped, result, emit=None, mixer=None, press
             result['stop_reason'] = 'scheduler_late'
             break
         consumer.poll(timeout=0.0)
-        rumble_transfer = trigger_enabled and getattr(consumer, 'source', None) == 'rumble'
+        dsp_sides = (False, False)
+        rumble_transfer = dsp_feed is None and trigger_enabled and getattr(consumer, 'source', None) == 'rumble'
         pairs = feed.take(8)
         if normalizer is not None:
             pairs = normalizer.process(pairs)
@@ -76,7 +84,9 @@ def deliver_pcm(consumer, seconds, stopped, result, emit=None, mixer=None, press
             pairs = [duty.apply(left, right, now) for left, right in pairs]
         tpairs = None
         tick_pressure = None
-        if trigger_enabled:
+        if trigger_enabled and dsp_feed is not None:
+            tpairs, dsp_sides = dsp_feed.trigger_block(trigger_gain, rumble_trigger_multiplier)
+        elif trigger_enabled:
             # Trigger samples come from the same PCM envelope with their own gain.
             scale = rumble_trigger_multiplier if rumble_transfer else trigger_gain
             tpairs = [(left * scale, right * scale) for left, right in pairs]
@@ -101,6 +111,9 @@ def deliver_pcm(consumer, seconds, stopped, result, emit=None, mixer=None, press
             if tpairs is not None:
                 pressure_mix = transfer_pressure if rumble_transfer else apply_pressure
                 tpairs, pairs, duck = pressure_mix(tpairs, pairs, left_gain, right_gain)
+                if any(dsp_sides):
+                    pairs = [(0. if dsp_sides[0] and left_gain else l,
+                              0. if dsp_sides[1] and right_gain else r) for l, r in pairs]
             else:
                 duck = 1.0 - 0.2 * max(left_gain, right_gain)
                 pairs = [(left * duck, right * duck) for left, right in pairs]
@@ -131,7 +144,7 @@ def deliver_pcm(consumer, seconds, stopped, result, emit=None, mixer=None, press
         trigger_peak = max(abs(value) for value in trigger_samples) if route != MUTE else 0.0
         result['trigger_output_peak'] = max(result.get('trigger_output_peak', 0.0), trigger_peak)
         if emit is not None:
-            send_lateness = time.monotonic() - target
+            send_lateness = clock() - target
             result['max_host_lateness_ms'] = max(result['max_host_lateness_ms'], send_lateness * 1000)
             if send_lateness > MAX_LATENESS_SECONDS:
                 result['stop_reason'] = 'scheduler_late'

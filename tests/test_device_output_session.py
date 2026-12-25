@@ -16,6 +16,7 @@ class Lifecycle(unittest.TestCase):
         self.info = {'device_type': 153, 'features_raw': 159, 'firmware': [0x9086], 'connection_mode': 1}
         self.baseline = {'uid_before': 'unit', 'info': self.info, 'status_before': [0, 1], 'ram': {'6': {'hex': '00'}}}
         self.checks = {'uuid_matches': True, 'configuration_current': [0, 2], 'identity': {'model': {'matches': True}}}
+        self.protocol.read_ram.return_value = b'\0'
         self.protocol.uid.return_value = 'unit'
         self.protocol.info.return_value = self.info
         self.protocol.config_state.return_value = [0, 2]
@@ -94,12 +95,19 @@ class Lifecycle(unittest.TestCase):
         self.audit.send.assert_not_called()
         self.cleanup.assert_not_called()
 
-    def test_slot_change_has_distinct_error_code(self):
+    def test_slot_change_is_observed_without_blocking(self):
         self.checks['configuration_current'] = [1, 2]
-        with self.assertRaises(module.SessionError) as raised:
-            self.session.verify()
-        self.assertEqual(raised.exception.code, 'device_slot_changed')
+        self.session.verify()
+        self.assertEqual(self.session.phase, 'verified')
+        self.assertTrue(self.result['configuration_checks_ignored'])
+        self.assertEqual(self.session.baseline['status_before'], [1, 2])
+        self.assertTrue(self.checks['configuration_checksum_mismatch'])
         self.audit.send.assert_not_called()
+
+    def test_slot_only_change_does_not_report_checksum_difference(self):
+        self.checks['configuration_current'] = [1, 1]
+        self.session.verify()
+        self.assertFalse(self.checks['configuration_checksum_mismatch'])
 
     def test_cleanup_exception_still_revokes_output_permission(self):
         self.session.verify()

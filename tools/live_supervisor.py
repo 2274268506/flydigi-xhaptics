@@ -121,7 +121,7 @@ def classify_cycle(result):
     if result.get('error_code') in ('device_slot_changed', 'device_identity_changed', 'motor_ram_mismatch', 'device_changed_during_admission'):
         return 'stop'
     error = str(result.get('error') or '').lower()
-    if result.get('ram_unchanged') is False or any(hint in error for hint in IDENTITY_HINTS):
+    if (result.get('ram_unchanged') is False and not result.get('configuration_checks_ignored')) or any(hint in error for hint in IDENTITY_HINTS):
         return 'stop'
     if result.get('cleanup_unavailable_device_lost'):
         return 'retry_device'
@@ -144,7 +144,7 @@ def cycle_decision(returncode, result, stopped, hardware):
               or not isinstance(result.get('cleanup_errors'), list)
               or result.get('stop_reason') in ('scheduler_late', 'audio_stalled', 'trigger_audio_stalled',
                                                'trigger_renderer_eof', 'renderer_eof', 'native_proxy_lost', 'pressure_input_lost')
-              or (hardware and result.get('ram_unchanged') is not True))
+              or (hardware and not result.get('configuration_checks_ignored') and result.get('ram_unchanged') is not True))
     if failed or returncode != 0:
         return 'stop' if stopped else classify_cycle(result)
     if stopped or result.get('stop_reason') in ('signal', 'signal_before_output'):

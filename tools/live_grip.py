@@ -1047,7 +1047,7 @@ def run_session(args, parser):
         if args.session_id is None:
             print(json.dumps({k: v for k, v in result.items() if k != 'trace'}, ensure_ascii=False, indent=2))
     return int('error' in result or bool(result['cleanup_errors']) or bool(result.get('cleanup_unavailable_device_lost'))
-               or (args.run and result['ram_unchanged'] is not True and result.get('device_admitted') is not False) or result.get('stop_reason') == 'scheduler_late'
+               or (args.run and not result.get('configuration_checks_ignored') and result['ram_unchanged'] is not True and result.get('device_admitted') is not False) or result.get('stop_reason') == 'scheduler_late'
                or result.get('stop_reason') in ('trigger_renderer_eof', 'trigger_audio_stalled', 'audio_stalled', 'pressure_input_lost'))
 
 

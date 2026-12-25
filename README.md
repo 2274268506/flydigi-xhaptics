@@ -1,5 +1,7 @@
 # Flydigi XHaptics
 
+Windows x64 预览版已提供本机网页控制台、PCM 游玩、DSP 音频震动、扳机联动和热插拔。解压便携包后双击 **XHaptics.cmd**，备用菜单为 **Console.cmd**。详见 [Windows 客户端](windows/README.md)。
+
 面向 Linux 的飞智八爪鱼 6 Pro 触觉实验项目，通过适配的 Moonlight VRR 接收远程游戏反馈，并驱动本地握把与扳机震动。支持原生触觉 PCM、音频 DSP，以及普通手柄震动映射。
 
 **当前适配对象是联名版八爪鱼 6 Pro。非联名版尚未验证。** 本项目仍在开发中，不是下载即用的完整发行包，也不保证所有游戏具备原生触觉。

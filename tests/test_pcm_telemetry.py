@@ -19,7 +19,6 @@ class Telemetry(unittest.TestCase):
             def wait(self, seconds): return True
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'pcm-live.json'
-            path.with_name('observer-enabled').touch()
             result = {'pcm_continuous': True}
             with patch.object(telemetry, 'atomic_json', side_effect=OSError('disk full')):
                 telemetry.pcm_status_writer(path, SimpleNamespace(telemetry_snapshot=snapshot), 'test', 1, Done(), result)
@@ -33,7 +32,6 @@ class Telemetry(unittest.TestCase):
             def wait(self, seconds): return True
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'pcm-live.json'
-            path.with_name('observer-enabled').touch()
             result = {}
             telemetry.pcm_status_writer(path, SimpleNamespace(telemetry_snapshot=snapshot), 'test', 1, Done(), result)
             self.assertEqual(json.loads(path.read_text())['sample_monotonic_ns'], 123)

@@ -6,14 +6,16 @@ sysfs names are candidates, not identity. Recheck the open hidraw fd with kernel
 ioctls before sending only GetInfo/UUID through the read-only transport.
 """
 from contextlib import contextmanager
-import fcntl
 import os
 from pathlib import Path
 import struct
 import time
 
 from readonly_snapshot import ReadOnly
-from flydigi import device, gpa6
+if os.name != "nt":
+    import fcntl
+    from flydigi import device
+from flydigi import gpa6
 
 DESCRIPTOR = bytes.fromhex('06a0ff0901a1010903150026ff007508952081020905150026ff00750895209102c0')
 

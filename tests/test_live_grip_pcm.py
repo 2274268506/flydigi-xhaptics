@@ -129,7 +129,7 @@ class PcmTickRate(unittest.TestCase):
             self.assertTrue(record['final'])
             self.assertEqual(record['totals']['reports_sent'], 3750)
             self.assertEqual(record['delta']['reports_sent'], 0)
-            self.assertFalse(path.exists())
+            self.assertEqual(json.loads(path.read_text())['reports_sent'], 3750)
 
     def test_continuous_mode_crosses_statistics_boundary_until_stopped(self):
         from unittest.mock import patch

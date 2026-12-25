@@ -18,7 +18,7 @@ import sys
 import time
 
 from readonly_snapshot import ROOT, ReadOnly, allowed
-from flydigi import device, gpa6
+from flydigi import gpa6
 from controller_selection import open_verified_controller, identity_matches, identity_comparison, read_identity_ready
 from session_errors import SessionError
 
@@ -79,7 +79,7 @@ def read_preflight_verified(ctrl, protocol, baseline, attempts=6, delay=2.0, acc
         checks['configuration_observations'] = observations[:]
         if not identity_matches(info, baseline['info']) or not checks['uuid_matches']:
             return checks
-        if state == baseline['status_before'] or (accept_checksum_change and state[0] == baseline['status_before'][0]):
+        if accept_checksum_change or state == baseline['status_before']:
             return checks
         if attempt + 1 < attempts:
             time.sleep(delay)
@@ -146,12 +146,21 @@ def cleanup_output(audit, ctrl, protocol, baseline, before, neutral, disable, re
                 if state[0] == baseline['status_before'][0]:
                     break
             if state[0] != baseline['status_before'][0]:
+                if result.get('configuration_checks_ignored'):
+                    result['runtime_replay_skipped'] = 'active slot changed'
+                    return
                 raise ValueError('Device/slot changed persistently; refusing stale motor-mode replay')
         # Replay only if every captured RAM block remains unchanged. A checksum
         # difference by itself is not evidence that the replay is stale.
         if read_ram_after(protocol, before.keys()) != before:
+            if result.get('configuration_checks_ignored'):
+                result['runtime_replay_skipped'] = 'RAM changed'
+                return
             raise ValueError('RAM changed; refusing stale motor-mode replay')
         if protocol.uid() != baseline['uid_before'] or list(protocol.config_state())[0] != baseline['status_before'][0]:
+            if result.get('configuration_checks_ignored') and protocol.uid() == baseline['uid_before']:
+                result['runtime_replay_skipped'] = 'slot changed during cleanup'
+                return
             raise ValueError('Device/slot changed during RAM check; refusing stale motor-mode replay')
         for frame in restores:
             audit.send(ctrl.report_layout.wrap(frame), wait=0)

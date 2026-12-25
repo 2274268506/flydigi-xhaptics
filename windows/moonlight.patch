@@ -1,0 +1,310 @@
+diff --git a/app/streaming/audio/audio.cpp b/app/streaming/audio/audio.cpp
+index 4668eec..83c99a6 100644
+--- a/app/streaming/audio/audio.cpp
++++ b/app/streaming/audio/audio.cpp
+@@ -1,3 +1,6 @@
++#ifdef _WIN32
++#include "../input/MoonlightFeedbackExport.h"
++#endif
+ #include "../session.h"
+ #include "renderers/renderer.h"
+ 
+@@ -217,6 +220,12 @@ void Session::arDecodeAndPlaySample(char* sampleData, int sampleLength)
+         if (samplesDecoded > 0) {
+             SDL_assert(desiredBufferSize >= frameSize * samplesDecoded);
+             desiredBufferSize = frameSize * samplesDecoded;
++#ifdef _WIN32
++            xhaptics_feedback::exportAudioHaptics(buffer, samplesDecoded,
++                s_ActiveSession->m_ActiveAudioConfig.sampleRate,
++                s_ActiveSession->m_ActiveAudioConfig.channelCount,
++                s_ActiveSession->m_AudioRenderer->getAudioBufferFormat() == IAudioRenderer::AudioFormat::Float32NE);
++#endif
+         }
+         else {
+             desiredBufferSize = 0;
+diff --git a/app/streaming/input/dualsensehaptics.cpp b/app/streaming/input/dualsensehaptics.cpp
+index 0a2042c..98497e7 100644
+--- a/app/streaming/input/dualsensehaptics.cpp
++++ b/app/streaming/input/dualsensehaptics.cpp
+@@ -1,3 +1,4 @@
++#include "MoonlightFeedbackExport.h"
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ #ifdef _WIN32
+ // Before SDL, whose headers can lower WINVER below the CM property APIs.
+@@ -936,6 +937,7 @@ std::shared_ptr<Backend> openUsb(SDL_GameController* controller, const char* pat
+ }
+ 
+ bool DualSenseHaptics::attach(unsigned slot, SDL_GameController* controller) {
++    if (xhaptics_feedback::suppresses(slot)) return false;
+     if (slot >= registry.size()) return false;
+ #if defined(_WIN32) || defined(HAVE_DUALSENSE_ALSA)
+     if (controller && SDL_GameControllerGetVendor(controller) == 0x054c &&
+@@ -1047,6 +1049,8 @@ void DualSenseHaptics::resetSpeakerGenerationFloor() {
+ }
+ 
+ void DualSenseHaptics::receive(uint16_t slot, uint32_t sequence, const uint8_t* pcm, uint16_t frames) {
++    if (xhaptics_feedback::observePcm(slot, sequence, pcm, frames)) return;
++    if (xhaptics_feedback::intercept(slot, 0, 0, "pcm_blocked")) return;
+     if (!pcm || frames == 0 || frames > ML_HAPTICS_MAX_FRAMES) return;
+     std::lock_guard<std::mutex> lock(registryMutex);
+     if (slot >= registry.size() || !registry[slot]) return;
+@@ -1057,6 +1061,7 @@ void DualSenseHaptics::receiveSpeaker(uint16_t slot, uint64_t owner, uint32_t ge
+                                       uint32_t sequence,
+                                       uint64_t samplePosition, uint16_t flags,
+                                       const uint8_t *pcm, uint16_t frames) {
++    if (xhaptics_feedback::intercept(slot, 0, 0, "speaker_blocked")) return;
+   if (!pcm || frames == 0 || frames > ML_SPEAKER_PCM_MAX_FRAMES)
+     return;
+   std::unique_lock<std::mutex> lock(registryMutex, std::try_to_lock);
+diff --git a/app/streaming/input/gamepad.cpp b/app/streaming/input/gamepad.cpp
+index aa25078..b7b7967 100644
+--- a/app/streaming/input/gamepad.cpp
++++ b/app/streaming/input/gamepad.cpp
+@@ -1,3 +1,5 @@
++#include "MoonlightFeedbackExport.h"
++#include "SelectTouchpad.h"
+ #include "streaming/session.h"
+ #include <ControllerHaptics.h>
+ #include <ControllerSpeakerPcm.h>
+@@ -59,13 +61,64 @@ SdlInputHandler::findStateForGamepad(SDL_JoystickID id)
+     return nullptr;
+ }
+ 
++#ifdef _WIN32
++int SdlInputHandler::refreshTriggerPressure()
++{
++    using namespace xhaptics_feedback;
++    const auto& cfg = configuration();
++    static const bool enabled = [] {
++        const char* flag = std::getenv("XHAPTICS_TRIGGER_PRESSURE");
++        return flag && std::strcmp(flag, "1") == 0;
++    }();
++    if (!pressureOptIn(cfg.player)) return 1000;
++    int32_t instance = -1;
++
++    // Read the SDL state on the event thread. Never combine different devices.
++    int owners = 0;
++    uint8_t left = 0, right = 0;
++    for (const auto& pad : m_GamepadState) {
++        if (pad.index != cfg.player || (!pad.controller && !pad.steamOwned)) continue;
++        ++owners;
++        if (pad.controller && SDL_GameControllerGetAttached(pad.controller))
++            instance = pad.jsId;
++        if (pad.controller && !pad.mouseEmulationTimer) {
++            left = pad.lt;
++            right = pad.rt;
++        }
++    }
++    if (owners != 1) left = right = 0;
++    const int value = left | (right << 8);
++    const uint32_t now = SDL_GetTicks();
++    if (owners != 1) instance = -1;
++    // Some receivers stay enumerated after their wireless pad disappears.
++    // Only track a loss after seeing a unique SDL controller in this slot.
++    if (instance != m_LastPad || now - m_PadSentAt >= 250) {
++        if (instance >= 0 || m_LastPad >= 0 || m_PadSentAt != 0) {
++            sendPadState(instance);
++            m_PadSentAt = now ? now : 1;
++        }
++        m_LastPad = instance;
++    }
++    if (!enabled) return 250;
++    const uint32_t elapsed = now - m_PressureSentAt;
++    // Coalesce rapid axis changes while refreshing held values even with no SDL events.
++    const uint32_t period = value == m_LastPressure ? 40 : 4;
++    if (m_LastPressure >= 0 && elapsed < period) return int(period - elapsed);
++    sendPressure(static_cast<uint8_t>(cfg.player), left, right);
++    m_PressureSentAt = now;
++    m_LastPressure = value;
++    return 40;
++}
++#endif
++
+ void SdlInputHandler::sendGamepadState(GamepadState* state)
+ {
+     SDL_assert(m_GamepadMask == 0x1 || m_MultiController);
+ 
+     // Handle Select+PS as the clickpad button on PS4/5 controllers without a clickpad mapping
+-    int buttons = state->buttons;
+-    if (state->clickpadButtonEmulationEnabled) {
++    const bool pcmTouchpad = xhaptics_feedback::pcmOptIn(state->index);
++    int buttons = selectToTouchpad(state->buttons, BACK_FLAG, TOUCHPAD_FLAG, pcmTouchpad);
++    if (!pcmTouchpad && state->clickpadButtonEmulationEnabled) {
+         if (state->buttons == (BACK_FLAG | SPECIAL_FLAG)) {
+             buttons = MISC_FLAG;
+             state->emulatedClickpadButtonDown = true;
+@@ -575,8 +628,13 @@ void SdlInputHandler::sendControllerArrival(GamepadState* state)
+     }
+ 
+     uint8_t type = moonlightControllerType(state->controller);
++    if (xhaptics_feedback::pcmOptIn(state->index)) {
++        supportedButtonFlags = (supportedButtonFlags & ~BACK_FLAG) | TOUCHPAD_FLAG;
++    }
+ 
+-    if (state->hapticsAttached) capabilities |= LI_CCAP_HAPTICS_PCM;
++    // Explicit statistics receiver, never a physical renderer.
++    if (state->hapticsAttached || xhaptics_feedback::registerPcmSlot(state->index, state->jsId))
++        capabilities |= LI_CCAP_HAPTICS_PCM;
+     const uint64_t speakerOwner = DualSenseHaptics::speakerOwner(state->index);
+     if (state->speakerPcmAttached && speakerOwner && type == LI_CTYPE_PS)
+       capabilities |= LI_CCAP_PS_SPEAKER_PCM;
+@@ -710,6 +768,10 @@ void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* eve
+         state->jsId = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(state->controller));
+ 
+         hapticCaps = 0;
++        if (xhaptics_feedback::suppresses(state->index)) {
++            // Export callbacks without any physical capability probe.
++            hapticCaps |= ML_HAPTIC_GC_RUMBLE | ML_HAPTIC_GC_TRIGGER_RUMBLE;
++        } else {
+ #if SDL_VERSION_ATLEAST(2, 0, 18)
+         hapticCaps |= SDL_GameControllerHasRumble(controller) ? ML_HAPTIC_GC_RUMBLE : 0;
+         hapticCaps |= SDL_GameControllerHasRumbleTriggers(controller) ? ML_HAPTIC_GC_TRIGGER_RUMBLE : 0;
+@@ -750,6 +812,8 @@ void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* eve
+         }
+ #endif
+ 
++        }
++
+         mapping = SDL_GameControllerMapping(state->controller);
+         name = SDL_GameControllerName(state->controller);
+ 
+@@ -817,6 +881,7 @@ void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* eve
+                 SDL_RemoveTimer(state->mouseEmulationTimer);
+             }
+ 
++            xhaptics_feedback::unregisterPcmSlot(state->index, state->jsId);
+             if (state->hapticsAttached) DualSenseHaptics::detach(state->index);
+             SDL_GameControllerClose(state->controller);
+ 
+@@ -881,6 +946,7 @@ void SdlInputHandler::handleJoystickArrivalEvent(SDL_JoyDeviceEvent* event)
+ 
+ void SdlInputHandler::rumble(unsigned short controllerNumber, unsigned short lowFreqMotor, unsigned short highFreqMotor)
+ {
++    if (xhaptics_feedback::intercept(controllerNumber, lowFreqMotor, highFreqMotor, "grip")) return;
+     // Native waveform playback takes precedence over legacy rumble.
+     if (DualSenseHaptics::playing(controllerNumber)) return;
+     // Make sure the controller number is within our supported count
+@@ -989,6 +1055,7 @@ void SdlInputHandler::rumble(unsigned short controllerNumber, unsigned short low
+ 
+ void SdlInputHandler::rumbleTriggers(uint16_t controllerNumber, uint16_t leftTrigger, uint16_t rightTrigger)
+ {
++    if (xhaptics_feedback::intercept(controllerNumber, leftTrigger, rightTrigger, "trigger")) return;
+     // Make sure the controller number is within our supported count
+     if (controllerNumber >= MAX_GAMEPADS) {
+         return;
+@@ -1067,6 +1134,10 @@ void SdlInputHandler::setControllerLED(uint16_t controllerNumber, uint8_t r, uin
+ 
+ void SdlInputHandler::setAdaptiveTriggers(uint16_t controllerNumber, DualSenseOutputReport *report)
+ {
++    if (xhaptics_feedback::intercept(controllerNumber, 0, 0, "adaptive_blocked")) {
++        SDL_free(report);
++        return;
++    }
+ #if SDL_VERSION_ATLEAST(2, 0, 16)
+     if (controllerNumber < MAX_GAMEPADS && report != nullptr) {
+         bool sent = false;
+diff --git a/app/streaming/input/input.cpp b/app/streaming/input/input.cpp
+index 4c64b79..148399c 100644
+--- a/app/streaming/input/input.cpp
++++ b/app/streaming/input/input.cpp
+@@ -1,3 +1,4 @@
++#include "MoonlightFeedbackExport.h"
+ #include <Limelight.h>
+ #include "SDL_compat.h"
+ #include "streaming/session.h"
+@@ -45,6 +46,8 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
+       m_DragButton(0),
+       m_NumFingersDown(0)
+ {
++    xhaptics_feedback::resetPcmObservation();
++    xhaptics_feedback::streamBoundary(true);
+     DualSenseHaptics::resetSpeakerGenerationFloor();
+ 
+     // System keys are always captured when running without a DE
+@@ -272,6 +275,8 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
+ 
+ SdlInputHandler::~SdlInputHandler()
+ {
++    xhaptics_feedback::streamBoundary(false);
++    xhaptics_feedback::resetPcmObservation();
+ #if HAVE_STEAM_CONTROLLER_DRIVER
+     // Nothing more goes to the host from the driver threads, then the stop sequence (motors
+     // off, lizard mode back on) runs before the devices close. This precedes LiStopConnection().
+diff --git a/app/streaming/input/input.h b/app/streaming/input/input.h
+index 4b3518b..8704d81 100644
+--- a/app/streaming/input/input.h
++++ b/app/streaming/input/input.h
+@@ -86,6 +86,9 @@ public:
+     void handleControllerButtonEvent(SDL_ControllerButtonEvent* event);
+ 
+     void initializeControllers();
++#ifdef _WIN32
++    int refreshTriggerPressure();
++#endif
+ 
+     void handleControllerDeviceEvent(SDL_ControllerDeviceEvent* event);
+ 
+@@ -221,6 +224,12 @@ private:
+     bool m_PointerRegionLockToggledByUser;
+ 
+     int m_GamepadMask;
++#ifdef _WIN32
++    uint32_t m_PressureSentAt = 0;
++    int m_LastPressure = -1;
++    int32_t m_LastPad = -1;
++    uint32_t m_PadSentAt = 0;
++#endif
+     GamepadState m_GamepadState[MAX_GAMEPADS];
+     QSet<short> m_KeysDown;
+     bool m_FakeMouseCaptureActive;
+diff --git a/app/streaming/input/steamcontroller/steamcontrollerhost.cpp b/app/streaming/input/steamcontroller/steamcontrollerhost.cpp
+index aa389f2..f640eb5 100644
+--- a/app/streaming/input/steamcontroller/steamcontrollerhost.cpp
++++ b/app/streaming/input/steamcontroller/steamcontrollerhost.cpp
+@@ -1,3 +1,4 @@
++#include "../MoonlightFeedbackExport.h"
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ #include "steamcontrollerhost.h"
+ 
+@@ -161,6 +162,7 @@ void SteamControllerHost::pushEvent(const SteamControllerLink& link, int generat
+ 
+ void SteamControllerHost::clSteamHaptic(uint16_t controllerNumber, uint8_t length, const uint8_t* report)
+ {
++    if (xhaptics_feedback::intercept(controllerNumber, 0, 0, "steam_blocked")) return;
+     if (controllerNumber >= MAX_STEAM_SLOTS || report == nullptr || length == 0) return;
+     Entry entry;
+     {
+@@ -174,6 +176,7 @@ void SteamControllerHost::clSteamHaptic(uint16_t controllerNumber, uint8_t lengt
+ 
+ void SteamControllerHost::clSteamSettings(uint16_t controllerNumber, uint8_t command, uint8_t count, const uint8_t* triples)
+ {
++    if (xhaptics_feedback::intercept(controllerNumber, 0, 0, "settings_blocked")) return;
+     // A Bluetooth LE link advertises LI_CCAP_STEAM_SETTINGS and relays the write to its firmware
+     // (minus the reserved ids). USB and puck links do not take host settings writes, as in the
+     // Android client; a host that sends them anyway is ignored.
+@@ -199,6 +202,7 @@ void SteamControllerHost::clSteamSettings(uint16_t controllerNumber, uint8_t com
+ 
+ bool SteamControllerHost::rumble(uint16_t controllerNumber, uint16_t lowFreqMotor, uint16_t highFreqMotor)
+ {
++    if (xhaptics_feedback::intercept(controllerNumber, lowFreqMotor, highFreqMotor, "grip")) return true;
+     if (controllerNumber >= MAX_STEAM_SLOTS) return false;
+     Entry entry;
+     {
+diff --git a/app/streaming/session.cpp b/app/streaming/session.cpp
+index 3c6fba9..f3989ab 100644
+--- a/app/streaming/session.cpp
++++ b/app/streaming/session.cpp
+@@ -2581,7 +2581,12 @@ void Session::exec()
+         // NB: This behavior was introduced in SDL 2.0.16, but had a few critical
+         // issues that could cause indefinite timeouts, delayed joystick detection,
+         // and other problems.
+-        if (!SDL_WaitEventTimeout(&event, 1000)) {
++#ifdef _WIN32
++        const int inputTimeout = m_InputHandler->refreshTriggerPressure();
++#else
++        const int inputTimeout = 1000;
++#endif
++        if (!SDL_WaitEventTimeout(&event, inputTimeout)) {
+             presence.runCallbacks();
+             continue;
+         }

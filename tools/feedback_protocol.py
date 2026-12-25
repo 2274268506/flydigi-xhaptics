@@ -9,8 +9,13 @@ PCM_DIAGNOSTIC_REASONS = {'slot_registered','receiver_unavailable','disabled','i
     'slot_removed','session_reset','already_registered','unknown_removal','invalid_instance'}
 
 
+def local_uid():
+    # Windows verifies the named pipe peer against the launched child PID.
+    return None if os.name == 'nt' else os.getuid()
+
+
 def validate_event(raw, uid, pid, player, now_ns, sequences):
-    if uid != os.getuid():
+    if uid != local_uid():
         raise ValueError('foreign feedback uid')
     data = json.loads(raw)
     if not isinstance(data, dict) or data.get('schema') != 1 or data.get('event') != 'moonlight_feedback':

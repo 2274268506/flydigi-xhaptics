@@ -1,0 +1,45 @@
+name: Windows x64 PCM and DSP preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows-client-preview]
+    paths:
+      - 'windows/**'
+      - 'src/**'
+      - 'tools/**'
+      - 'tests/test_windows_*.py'
+      - '.github/workflows/windows-client.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.11.1'
+          arch: win64_msvc2022_64
+          cache: true
+          aqtsource: "git+https://github.com/miurahr/aqtinstall.git@073e34d7c2ab4ae6961ed7cca690b3abd5ba5a7e"
+      - name: Build patched Moonlight and run offline tests
+        shell: pwsh
+        run: ./windows/build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XHaptics-Windows-x64-preview
+          path: |
+            build/win64/
+            !build/win64/**/__pycache__/
+          if-no-files-found: error
+          retention-days: 7

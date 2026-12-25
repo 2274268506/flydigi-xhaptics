@@ -4,6 +4,7 @@
 Raw interleaved actuator S16LE at48kHz plus an index retaining sequence gaps.
 No playback, resampling, controller access or original file overwrite here.
 """
+from feedback_protocol import local_uid
 import hashlib
 import os
 from pathlib import Path
@@ -21,7 +22,7 @@ class PcmPacketError(ValueError):
 
 
 def decode_packet(raw, uid, pid, player, now_ns):
-    if uid != os.getuid():
+    if uid != local_uid():
         raise PcmPacketError('pcm_foreign_uid')
     if not HEADER.size <= len(raw) <= HEADER.size + 960:
         raise PcmPacketError('pcm_packet_size')

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Header-only Linux Moonlight 6.2.0 feedback exit. No SDL/input/HID calls.
+// Header-only Moonlight feedback exit. No SDL/input/HID calls.
 #pragma once
 
 #include <atomic>
@@ -11,12 +11,23 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstdint>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include "AudioHaptics.h"
+#else
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
+#endif
 
 namespace xhaptics_feedback {
 // Bounded PCM recording: 60 s of 240-frame packets at 48 kHz is 12000 packets.
@@ -31,7 +42,12 @@ struct Config {
     bool continuous = false;   // raw PCM forwarding without the bounded recording window
     int player = -1;
     int fd = -1;
+#ifdef _WIN32
+    bool audioDsp = false;
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+#else
     sockaddr_un address{};
+#endif
 
     Config() {
         const char* path = std::getenv("XHAPTICS_FEEDBACK_SOCKET");
@@ -62,6 +78,25 @@ struct Config {
             return; // Invalid player: suppress feedback on every player, fail closed.
         }
         player = static_cast<int>(value);
+#ifdef _WIN32
+        const char* dsp = std::getenv("XHAPTICS_AUDIO_DSP");
+        audioDsp = observeOnly && !pcmObserve && dsp && std::strcmp(dsp, "1") == 0;
+        // Local message pipe created before launch. Never open arbitrary paths.
+        constexpr char prefix[] = R"(\\.\pipe\xhaptics-)";
+        if (std::strncmp(path, prefix, sizeof(prefix)-1) ||
+            std::strlen(path) != sizeof(prefix)-1+32 ||
+            std::strspn(path+sizeof(prefix)-1, "0123456789abcdef") != 32) return;
+        pipe = CreateFileA(path, GENERIC_WRITE | FILE_WRITE_ATTRIBUTES, 0, nullptr,
+                           OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+        if (pipe == INVALID_HANDLE_VALUE) return;
+        DWORD mode = PIPE_NOWAIT;
+        ULONG server = 0;
+        const char* expected = std::getenv("XHAPTICS_PIPE_SERVER");
+        if (!expected || !GetNamedPipeServerProcessId(pipe, &server) ||
+            server != std::strtoul(expected, nullptr, 10) ||
+            !SetNamedPipeHandleState(pipe, &mode, nullptr, nullptr)) return;
+        fd = 1; // readiness flag only
+#else
         if (*path != '/' || std::strlen(path) >= sizeof(address.sun_path)) {
             std::fprintf(stderr, "XHaptics: invalid feedback socket; selected physical rumble suppressed\n");
             return;
@@ -70,8 +105,15 @@ struct Config {
         std::strcpy(address.sun_path, path);
         fd = ::socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
         if (fd < 0) std::fprintf(stderr, "XHaptics: export unavailable; selected physical rumble suppressed\n");
+#endif
     }
-    ~Config() { if (fd >= 0) ::close(fd); }
+    ~Config() {
+#ifdef _WIN32
+        if (pipe != INVALID_HANDLE_VALUE) CloseHandle(pipe);
+#else
+        if (fd >= 0) ::close(fd);
+#endif
+    }
     Config(const Config&) = delete;
     Config& operator=(const Config&) = delete;
 };
@@ -87,7 +129,11 @@ inline bool suppresses(unsigned int controller) {
            controller == static_cast<unsigned>(config.player));
 }
 
-inline bool privateReceiver(const char* path) {
+inline bool privateReceiver(const Config& config) {
+#ifdef _WIN32
+    return config.fd >= 0;
+#else
+    const char* path = config.address.sun_path;
     struct stat info{};
     if (::lstat(path, &info) || !S_ISSOCK(info.st_mode) || info.st_uid != ::getuid() || (info.st_mode & 0077)) return false;
     char parent[sizeof(sockaddr_un::sun_path)];
@@ -97,7 +143,68 @@ inline bool privateReceiver(const char* path) {
     *slash = '\0';
     if (::lstat(parent, &info) || !S_ISDIR(info.st_mode) || info.st_uid != ::getuid() || (info.st_mode & 0077)) return false;
     return true;
+#endif
 }
+
+inline uint64_t timestampNs() {
+#ifdef _WIN32
+    LARGE_INTEGER ticks, frequency;
+    if (!QueryPerformanceFrequency(&frequency) || !QueryPerformanceCounter(&ticks)) return 0;
+    return ticks.QuadPart / frequency.QuadPart * 1000000000ULL +
+           ticks.QuadPart % frequency.QuadPart * 1000000000ULL / frequency.QuadPart;
+#else
+    timespec now{};
+    if (::clock_gettime(CLOCK_MONOTONIC, &now)) return 0;
+    return static_cast<uint64_t>(now.tv_sec)*1000000000ULL + now.tv_nsec;
+#endif
+}
+
+inline unsigned processId() {
+#ifdef _WIN32
+    return GetCurrentProcessId();
+#else
+    return static_cast<unsigned>(::getpid());
+#endif
+}
+
+inline void sendFeedback(const Config& config, const void* data, unsigned size) {
+#ifdef _WIN32
+    DWORD written = 0;
+    // PIPE_NOWAIT message writes are all-or-nothing. Drop on a full pipe.
+    WriteFile(config.pipe, data, size, &written, nullptr);
+#else
+    ::sendto(config.fd, data, size, MSG_DONTWAIT | MSG_NOSIGNAL,
+             reinterpret_cast<const sockaddr*>(&config.address), sizeof(config.address));
+#endif
+}
+
+#ifdef _WIN32
+// Process-scoped pipe, stream-scoped output. Order boundaries with feedback
+// on the same message pipe, even when two sessions are started back to back.
+inline void sendPadState(int32_t instance) {
+    const Config& cfg = configuration();
+    if (!cfg.observeOnly || cfg.fd < 0) return;
+    uint8_t packet[24] = {'X','H','P','D',1,static_cast<uint8_t>(cfg.player),0,0};
+    const uint32_t pid = processId();
+    const uint64_t stamp = timestampNs();
+    std::memcpy(packet + 8, &instance, 4);
+    std::memcpy(packet + 12, &pid, 4);
+    std::memcpy(packet + 16, &stamp, 8);
+    sendFeedback(cfg, packet, sizeof(packet));
+}
+
+inline void streamBoundary(bool started) {
+    const Config& cfg = configuration();
+    if (!cfg.observeOnly || cfg.fd < 0) return;
+    static std::atomic<uint32_t> serial{0};
+    uint8_t packet[16] = {'X','H','S','T',1,static_cast<uint8_t>(cfg.player),
+                          static_cast<uint8_t>(started),0};
+    const uint32_t pid = processId(), seq = ++serial;
+    std::memcpy(packet + 8, &pid, 4);
+    std::memcpy(packet + 12, &seq, 4);
+    sendFeedback(cfg, packet, sizeof(packet));
+}
+#endif
 
 inline bool intercept(unsigned int controller, unsigned int low, unsigned int high, const char* kind,
                       const char* metadata = "", unsigned duration = 30000) {
@@ -109,19 +216,17 @@ inline bool intercept(unsigned int controller, unsigned int low, unsigned int hi
     if (config.player >= 0 && controller != static_cast<unsigned>(config.player)) return true;
     // Suppression is independent of observer health. Never fall back to a
     // physical SDL write when the socket is missing/full or configuration bad.
-    if (config.fd < 0 || !privateReceiver(config.address.sun_path)) return true;
-    timespec now{};
-    if (::clock_gettime(CLOCK_MONOTONIC, &now)) return true;
-    unsigned long long ns = static_cast<unsigned long long>(now.tv_sec) * 1000000000ULL + now.tv_nsec;
+    if (config.fd < 0 || !privateReceiver(config)) return true;
+    const auto ns = static_cast<unsigned long long>(timestampNs());
+    if (!ns) return true;
     char message[1024];
     int bytes = std::snprintf(message, sizeof(message),
         "{\"schema\":1,\"event\":\"moonlight_feedback\",\"kind\":\"%s\",\"player\":%u,"
         "\"low\":%u,\"high\":%u,\"duration_ms\":%u,\"monotonic_ns\":%llu,\"sequence\":%llu,"
         "\"pid\":%ld,\"physical_forwarded\":false%s}\n",
-        kind, controller, low, high, duration, ns, ++sequence, static_cast<long>(::getpid()), metadata);
+        kind, controller, low, high, duration, ns, ++sequence, static_cast<long>(processId()), metadata);
     if (bytes > 0 && bytes < static_cast<int>(sizeof(message))) {
-        ::sendto(config.fd, message, bytes, MSG_DONTWAIT | MSG_NOSIGNAL,
-                 reinterpret_cast<const sockaddr*>(&config.address), sizeof(config.address));
+        sendFeedback(config, message, bytes);
     }
     return true;
 }
@@ -192,6 +297,91 @@ inline bool pcmOptIn(unsigned slot) {
     return config.enabled && config.observeOnly && config.pcmObserve && config.player >= 0 &&
            slot < 16 && slot == static_cast<unsigned>(config.player) && config.fd >= 0;
 }
+#ifdef _WIN32
+inline bool pressureOptIn(unsigned player) {
+    const auto& cfg = configuration();
+    return pcmOptIn(player) || (cfg.audioDsp && cfg.fd >= 0 && player < 16 &&
+                               player == static_cast<unsigned>(cfg.player));
+}
+
+// The decoder thread never opens a file, queues work or waits for the consumer.
+inline void exportAudioHaptics(const void* buffer, int frames, int rate, int channels, bool floating) {
+    const auto& cfg = configuration();
+    if (!cfg.audioDsp || cfg.fd < 0 || rate != 48000 || frames <= 0 || frames > 5760) return;
+    // HPSS needs the full spectrum. Keep each message under 4 KiB and
+    // leave spectral processing to the local consumer, off the decode thread.
+    static const bool spectral = [] {
+        const char* flag = std::getenv("XHAPTICS_HPSS");
+        return flag && std::strcmp(flag, "1") == 0;
+    }();
+    if (spectral) {
+        if (!buffer || (channels != 2 && channels != 6 && channels != 8)) return;
+        static std::atomic<uint32_t> audioSequence{0};
+        const uint64_t stamp = timestampNs();
+        const uint32_t pid = processId();
+        for (int offset = 0; offset < frames; offset += 512) {
+            uint8_t raw[24 + 512*4] = {'X','H','4','8',1,static_cast<uint8_t>(cfg.player)};
+            const uint16_t n = frames-offset > 512 ? 512 : frames-offset;
+            const uint32_t serial = ++audioSequence;
+            std::memcpy(raw+6, &n, 2);
+            std::memcpy(raw+8, &pid, 4);
+            std::memcpy(raw+12, &serial, 4);
+            std::memcpy(raw+16, &stamp, 8);
+            for (int i=0; i<n; ++i) {
+                const int pos = (offset+i)*channels;
+                for (int side=0; side<2; ++side) {
+                    const double v = floating ?
+                        AudioHaptics::downmix(static_cast<const float*>(buffer)+pos, channels, side) :
+                        AudioHaptics::downmix(static_cast<const int16_t*>(buffer)+pos, channels, side);
+                    const int16_t q = v >= 1. ? 32767 : v <= -1. ? -32768 :
+                        static_cast<int16_t>(v*32768.);
+                    std::memcpy(raw+24+4*i+2*side, &q, 2);
+                }
+            }
+            sendFeedback(cfg, raw, 24+4*n);
+        }
+        return;
+    }
+    static thread_local AudioHaptics filter;
+    static thread_local uint64_t last = 0;
+    static thread_local int layout = 0;
+    static std::atomic<uint32_t> sequence{0};
+    const auto now = timestampNs();
+    if (now - last > 50000000ULL || layout != channels) filter = AudioHaptics{};
+    last = now;
+    layout = channels;
+    uint8_t packet[24 + 120*4] = {'X','H','D','A',1,static_cast<uint8_t>(cfg.player)};
+    uint16_t count = 0;
+    auto append = [&](double left, double right) {
+        auto quantize = [](double x) {
+            return static_cast<int16_t>(std::lround((x < -1 ? -1 : x > 1 ? 1 : x) * 32767.));
+        };
+        const int16_t pair[] = {quantize(left), quantize(right)};
+        std::memcpy(packet + 24 + count*4, pair, 4);
+        ++count;
+    };
+    if (floating) filter.process(static_cast<const float*>(buffer), frames, channels, append);
+    else filter.process(static_cast<const int16_t*>(buffer), frames, channels, append);
+    if (!count) return;
+    const uint32_t pid = processId(), seq = ++sequence;
+    std::memcpy(packet+6, &count, 2);
+    std::memcpy(packet+8, &pid, 4);
+    std::memcpy(packet+12, &seq, 4);
+    std::memcpy(packet+16, &now, 8);
+    sendFeedback(cfg, packet, 24 + 4*count);
+}
+
+// Windows x64 little-endian. The pipe server independently verifies the client PID.
+inline void sendPressure(uint8_t player, uint8_t left, uint8_t right) {
+    if (!pressureOptIn(player)) return;
+    const uint32_t pid = processId();
+    const uint64_t stamp = timestampNs();
+    uint8_t packet[20] = {'X', 'H', 'T', 'P', 1, player, left, right};
+    std::memcpy(packet+8, &pid, 4);
+    std::memcpy(packet+12, &stamp, 8);
+    sendFeedback(configuration(), packet, sizeof(packet));
+}
+#endif
 enum class PcmReason : unsigned {
     Registered, ReceiverUnavailable, Disabled, InvalidPayload, RegistryBusy,
     Unregistered, Ambiguous, Duplicate, OutOfOrder, Removed, Reset,
@@ -244,7 +434,7 @@ inline bool registerPcmSlot(unsigned player, int32_t instance) {
         pcmDiagnostic(player, PcmReason::InvalidInstance);
         return false;
     }
-    if (!privateReceiver(configuration().address.sun_path)) {
+    if (!privateReceiver(configuration())) {
         pcmDiagnostic(player, PcmReason::ReceiverUnavailable);
         return false;
     }
@@ -306,9 +496,8 @@ inline void exportRawPcm(unsigned player, uint32_t sequence, const uint8_t* pcm,
                          uint16_t frames, PcmSlot& slot) {
     const auto& config = configuration();
     if (!config.recordSeconds && !config.continuous) return;
-    timespec now{};
-    if (::clock_gettime(CLOCK_MONOTONIC, &now)) return;
-    const uint64_t ns = static_cast<uint64_t>(now.tv_sec) * 1000000000ULL + now.tv_nsec;
+    const auto ns = static_cast<unsigned long long>(timestampNs());
+    if (!ns) return;
     if (!config.continuous) {
         if (!slot.recordStarted) slot.recordStarted = ns;
         if (ns - slot.recordStarted >= config.recordSeconds * 1000000000ULL ||
@@ -322,7 +511,7 @@ inline void exportRawPcm(unsigned player, uint32_t sequence, const uint8_t* pcm,
         slot.recordedFrames += frames;
         ++slot.recordedPackets;
     }
-    if (!privateReceiver(config.address.sun_path)) return;
+    if (!privateReceiver(config)) return;
     uint8_t packet[32 + 240 * 4]{};
     std::memcpy(packet, "XHPC", 4);
     packet[4] = 1;
@@ -330,11 +519,10 @@ inline void exportRawPcm(unsigned player, uint32_t sequence, const uint8_t* pcm,
     const auto writeLe = [&](unsigned offset, uint64_t value, unsigned size) {
         for (unsigned i = 0; i < size; ++i) packet[offset+i] = static_cast<uint8_t>(value >> (8*i));
     };
-    writeLe(6,frames,2);writeLe(8,static_cast<unsigned>(::getpid()),4);
+    writeLe(6,frames,2);writeLe(8,processId(),4);
     writeLe(12,sequence,4);writeLe(16,slot.generation,8);writeLe(24,ns,8);
     std::memcpy(packet+32,pcm,frames*4);
-    ::sendto(config.fd,packet,32+frames*4,MSG_DONTWAIT|MSG_NOSIGNAL,
-        reinterpret_cast<const sockaddr*>(&config.address),sizeof(config.address));
+    sendFeedback(config, packet, 32+frames*4);
 }
 inline bool observePcm(unsigned player, uint32_t sequence, const uint8_t* pcm, uint16_t frames) {
     if (!pcmOptIn(player)) { logPcmOptInState(player); pcmDiagnostic(player, PcmReason::Disabled); return false; }

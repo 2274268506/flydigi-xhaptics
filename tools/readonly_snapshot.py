@@ -15,7 +15,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'reference/openflydigi'))
-from flydigi import device, gpa6  # noqa: E402
+if os.name != "nt":
+    from flydigi import device
+from flydigi import gpa6  # noqa: E402
 
 
 def allowed(report):
