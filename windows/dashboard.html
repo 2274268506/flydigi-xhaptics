@@ -34,6 +34,18 @@ input:invalid{border-color:#ff977e}
 .level{display:grid;grid-template-columns:1fr 96px;gap:5px 14px;align-items:center;margin:14px 0}
 .level input[type=range]{grid-column:1/-1;margin:8px 0}
 #observeStatus{margin-top:10px}#mixStats{margin:14px 0}
+.detail-table{overflow-x:auto;margin-top:12px}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:13px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+th{color:var(--dim);font-weight:600}
+#baselineDiff,#livePanel{margin-top:12px}
+#livePanel dl{display:grid;grid-template-columns:1fr auto;gap:6px 12px;margin:10px 0}
+#livePanel dd{margin:0;font-variant-numeric:tabular-nums}
+#history{margin-top:16px}
+.save-actions{display:flex;gap:8px;align-items:stretch}
+.save-actions button{flex:1;margin-top:12px}
+.save-actions #save{width:auto}
+#validationStatus{display:block;margin-top:8px}
 @media(min-width:741px){#hero .buttons{max-width:70%}}
 @media(max-width:740px){#hostApp{max-width:100%}#hero .buttons button{padding:9px 10px;min-width:0}#hero .buttons{gap:6px}.grid{grid-template-columns:minmax(0,1fr)}}
 </style></head><body><main>
@@ -102,7 +114,8 @@ input:invalid{border-color:#ff977e}
 <label class="row" id="pulseRow">脉冲尾音（毫秒）<input type="number" id="pulse_ms" min="0" max="1000" step="1" value="150" required></label>
 <small>自动识别与保持、脉冲互斥。行程信号过期时立即停止联动。</small>
 </div>
-<div class="line"></div><button id="save">保存设置</button>
+<div class="line"></div><div class="save-actions"><button id="validate" disabled>校验设置</button><button id="save">保存设置</button></div>
+<small id="validationStatus" role="status" hidden></small>
 </section><div class="side">
 <section id="protection"><h2>处理与保护</h2>
 <label class="row">峰值处理<select id="shaping"><option value="hard">硬限幅</option><option value="soft">柔和限幅</option></select></label>
@@ -113,10 +126,17 @@ input:invalid{border-color:#ff977e}
 <section><div class="row"><h2>设备与基线</h2><button id="selftest" class="light" disabled>离线自检</button></div>
 <div class="device"><div class="row"><span>手柄</span><b id="device">未检查</b></div><div class="row"><span>本机基线</span><b id="baselineStatus">—</b></div></div>
 <button id="reconnect" hidden style="width:100%">重连手柄</button>
-<div class="buttons"><button id="check">检查设备</button><button id="baseline">保存基线</button></div></section>
+<div class="buttons"><button id="check">检查设备</button><button id="baseline">保存基线</button></div>
+<div id="baselineDiff" hidden><p id="baselineResult" class="dim"></p>
+<div class="detail-table"><table aria-label="设备基线对比"><thead><tr><th>项目</th><th>原基线</th><th>当前设备</th></tr></thead><tbody id="baselineRows"></tbody></table></div>
+<small>槽位和配置校验值仅供参考。身份不符时请连接原手柄并核对连接方式。</small></div></section>
 <section><div class="row"><h2>信号监测</h2><small id="source">未启动</small></div>
 <div class="stats"><div><small id="packetLabel">PCM 包</small><b id="pcm">0</b></div><div><small>普通震动</small><b id="rumble">0</b></div><div><small>拒收</small><b id="rejected">0</b></div><div><small>输出帧</small><b id="reports">0</b></div><div><small>非零帧</small><b id="nonzero">0</b></div><div><small>LT / RT</small><b id="pressure">—</b></div></div>
 <p class="dim" id="observeStatus" hidden></p><p class="dim" id="dspStatus" hidden></p>
+<button id="liveObserve" hidden>开启实时观察</button>
+<div id="livePanel" hidden><p id="liveDiagnosis" class="dim"></p>
+<dl><dt>有效反馈包</dt><dd id="livePackets"></dd><dt>非零输入包</dt><dd id="liveSignal"></dd><dt>非零输出帧</dt><dd id="liveReports"></dd></dl>
+<small>计数来自当前震动会话。非零输出帧表示发送完成。</small></div>
 </section></div></div>
 <div id="diagnostics" hidden>
 <section class="diagnosis"><div class="row"><h2 id="diagnosisTitle">尚无运行记录</h2><small id="elapsed"></small></div>
@@ -142,7 +162,10 @@ input:invalid{border-color:#ff977e}
 </div>
 <section id="mixStats" hidden><h2>DSP 左右来源</h2><p id="mixCounts"></p></section>
 <section><div class="row"><h2>运行记录</h2><small>最近 20 次状态变化</small></div>
-<ol id="timeline"></ol><small>仅在内存中保留本次运行的统计。写入成功无法确认手柄的实际震感。</small></section>
+<ol id="timeline"></ol><small>写入成功无法确认手柄的实际震感。</small></section>
+<section id="history"><h2>最近会话</h2><p class="dim">在内存中保留最近 20 次已结束的会话。</p>
+<p id="emptyHistory" class="dim">暂无记录。</p>
+<div id="historyTable" class="detail-table" hidden><table aria-label="最近会话"><thead><tr><th>模式</th><th>结果</th><th>时长</th><th>输入 / 非零</th><th>输出 / 非零</th></tr></thead><tbody id="historyRows"></tbody></table></div></section>
 </div>
 <footer id="serviceHint">关闭网页后震动继续运行。</footer>
 </main>
@@ -245,8 +268,42 @@ el('diagnose').onclick=()=>{
 function duration(seconds){
  return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(v=>String(v).padStart(2,'0')).join(':');
 }
+function tableRow(values){
+ const row=document.createElement('tr');
+ for(const value of values){
+  const cell=document.createElement('td');cell.textContent=value;row.append(cell);
+ }
+ return row;
+}
+function renderBaseline(diff){
+ el('baselineDiff').hidden=!diff;
+ if(!diff)return;
+ const labels={device_type:'型号',features_raw:'功能位',firmware:'固件',connection_mode:'连接方式'};
+ const display=(key,value)=>key==='connection_mode'?({0:'有线',1:'接收器'})[value]??value:
+  Array.isArray(value)?value.join(' / '):value;
+ const rows=Object.entries(diff.identity).map(([key,v])=>
+  tableRow([labels[key]||key,display(key,v.before),display(key,v.current)]));
+ diff.saved_config.forEach((before,index)=>{
+  rows.push(tableRow([index===0?'活动槽位':'配置校验值 '+index,before,diff.current_config[index]??'—']));
+ });
+ el('baselineRows').replaceChildren(...rows);
+ el('baselineResult').textContent=diff.matches?'手柄身份一致。':diff.uuid_matches?'手柄身份字段有变化。':'设备标识不匹配。';
+ el('baselineResult').classList.toggle('warn',!diff.matches);
+}
+function renderHistory(history){
+ el('emptyHistory').hidden=history.length>0;
+ el('historyTable').hidden=!history.length;
+ const jobs={play:'游玩',test:'短测',observe:'只读观察'};
+ const counts=(total,signal)=>total==null?'—':total+' / '+(signal??'—');
+ el('historyRows').replaceChildren(...history.map(item=>tableRow([
+  (item.mode==='dsp'?'DSP':'PCM')+' · '+jobs[item.task],
+  [item.error?'异常结束':item.stopped?'手动停止':'已结束',item.diagnosis].filter(Boolean).join(' · '),
+  duration(item.seconds), counts(item.packets,item.signal), counts(item.reports,item.nonzero)
+ ])));
+}
 function renderDiagnostics(s,playing){
  if(!viewingDiagnostics)return;
+ renderHistory(s.history||[]);
  const obs=s.observation;
  const d=obs?{title:'只读观察',hint:'本轮有效包 '+obs.session_packets+' · 非零 '+obs.session_nonzero,
   audio:s.settings.mode==='dsp',connected:obs.connected,packets:obs.session_packets,signal:obs.session_nonzero,
@@ -285,6 +342,7 @@ function renderDiagnostics(s,playing){
 function render(){
  const s=state||{}, busy=!!s.task, playing=['play','test','observe'].includes(s.task), observing=s.task==='observe', lock=offline||pending||busy;
  renderDiagnostics(s,playing);
+ renderBaseline(s.baseline_diff);
  renderSchemes(s,lock);
  el('serviceHint').textContent=offline?'服务未连接。':'关闭网页后震动继续运行。'+(s.tray?'可在系统托盘停止震动或退出。':'在命令行窗口按 Ctrl+C 退出服务。');
  const audio=mode==='dsp', onlyAudio=audio&&el('mix').value==='off';
@@ -331,6 +389,7 @@ function render(){
  el('linked').disabled=lock||!el('pressure_linked').checked;
  el('precise').disabled=lock;
  el('baseline').disabled=lock||s.baseline;el('save').disabled=lock||!dirty;
+ el('validate').disabled=lock;
  el('save').textContent=dirty?'保存设置':'设置已同步';
  el('device').textContent=s.device||'未检查';el('baselineStatus').textContent=s.baseline?'已保存':'未保存';
  el('linked').setAttribute('aria-pressed',String(linked));el('grips').setAttribute('aria-pressed',String(!linked));
@@ -343,6 +402,16 @@ function render(){
  const obs=s.observation;
  el('observeStatus').hidden=!obs;
  if(obs)el('observeStatus').textContent='只读观察 · 本轮 '+obs.session_packets+' 包 · 非零 '+obs.session_nonzero+' 包 · '+({no_packets:'无有效包',silent:'全零',signal:'有信号'})[obs.session_status];
+ el('liveObserve').hidden=!playing||observing;
+ el('liveObserve').disabled=offline||pending||s.phase==='stopping';
+ el('liveObserve').textContent=s.live_observer?'关闭实时观察':'开启实时观察';
+ el('liveObserve').setAttribute('aria-pressed',String(!!s.live_observer));
+ el('livePanel').hidden=!s.live_observer;
+ const sample=s.diagnostic;
+ el('liveDiagnosis').textContent=offline||s.diagnostic_stale?'采样暂停':sample?.title||'正在等待采样';
+ el('livePackets').textContent=sample?.packets??'—';
+ el('liveSignal').textContent=sample?.signal??'—';
+ el('liveReports').textContent=sample?.nonzero??'—';
  el('source').textContent=offline?'离线':playing?({pcm:'原生 PCM',rumble:'普通震动',dsp:'DSP 音频',dsp_mix:'DSP 混合'})[s.source]||'等待信号':'未运行';
  for(const k of ['pcm','rumble','rejected','reports','nonzero'])el(k).textContent=s[k]||0;
  const d=s.dsp_status;
@@ -351,7 +420,7 @@ function render(){
  if(launchingDsp)el('pcm').textContent=s.dsp_packets||0;
  el('pressure').textContent=s.pressure?s.pressure.join(' / '):'—';
 }
-function edit(){dirty=true;schemeMessage='';render()}
+function edit(){dirty=true;schemeMessage='';el('validationStatus').hidden=true;render()}
 el('grips').onclick=()=>{linked=false;edit()};el('linked').onclick=()=>{linked=true;edit()};
 for(const m of ['pcm','dsp'])el(m+'Mode').onclick=()=>{if(mode!==m&&validInputs()){capture();selectMode(m);render()}};
 for(const k of groups)el(k).onchange=edit;
@@ -370,14 +439,15 @@ for(const k of keys){
  el(k+'Out').oninput=()=>{if(el(k+'Out').validity.valid)el(k).value=el(k+'Out').value;edit()};
 }
 let revision=0,polling=false;
+const settingsActions=['validate','save','play','test','observe'];
 async function request(action,payload){
- if(['save','play','test','observe','scheme_create','scheme_update'].includes(action)&&!validInputs())return;
+ if([...settingsActions,'scheme_create','scheme_update'].includes(action)&&!validInputs())return;
  if(pending||(action==='status'&&polling))return;
  if(action==='status')polling=true;
  const id=++revision;
- if(action!=='status'){pending=true;el('notice').textContent='';render()}
+ if(action!=='status'){pending=true;el('notice').textContent='';el('validationStatus').hidden=true;render()}
  try{
-  const response=await fetch('/api',{method:'POST',headers:{'X-Token':token,'Content-Type':'application/json'},body:JSON.stringify({action,settings:payload??(['save','play','test','observe'].includes(action)?values():null)}),signal:AbortSignal.timeout(4000)});
+  const response=await fetch('/api',{method:'POST',headers:{'X-Token':token,'Content-Type':'application/json'},body:JSON.stringify({action,settings:payload??(settingsActions.includes(action)?values():null)}),signal:AbortSignal.timeout(4000)});
   const data=await response.json();if(id!==revision)return;
   if(!response.ok){if(response.status===403)offline=true;throw Error(data.error||'请使用启动器新打开的页面')}
   if(offline)el('notice').textContent='';offline=false;
@@ -390,8 +460,19 @@ async function request(action,payload){
    selected=action==='scheme_delete'?'':payload.name.trim();
    schemeMessage=data.message;
   }
+  if(action==='validate'){
+   el('validationStatus').textContent='校验通过。点击「保存设置」可应用修改。';
+   el('validationStatus').classList.remove('warn');el('validationStatus').hidden=false;
+  }
   state=data;return true;
- }catch(e){if(id!==revision)return;if(e.name!=='Error')offline=true;el('notice').textContent=offline?'连接失败，正在重试。':e.message}
+ }catch(e){
+  if(id!==revision)return;
+  if(e.name!=='Error')offline=true;
+  if(action==='validate'&&!offline){
+   el('validationStatus').textContent=e.message;
+   el('validationStatus').classList.add('warn');el('validationStatus').hidden=false;
+  }else el('notice').textContent=offline?'连接失败，正在重试。':e.message;
+ }
  finally{if(action==='status')polling=false;if(id===revision){pending=false;render()}}
 }
 const schemeFormat='xhaptics-windows-v1';
@@ -439,7 +520,8 @@ el('schemeFile').onchange=async()=>{
   await storeScheme('scheme_create',{...data,name});
  }catch{el('notice').textContent='请选择有效的 XHaptics 方案 JSON 文件。'}
 };
-for(const a of ['baseline','check','save','selftest','reconnect'])el(a).onclick=()=>request(a);
+for(const a of ['baseline','check','save','validate','selftest','reconnect'])el(a).onclick=()=>request(a);
+el('liveObserve').onclick=()=>request('live_observer',!state.live_observer);
 el('test').onclick=()=>request('test');
 el('observe').onclick=()=>request('observe');
 el('play').onclick=()=>request(state.task?'stop':'play');

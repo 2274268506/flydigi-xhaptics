@@ -3,6 +3,7 @@
 import argparse
 import re
 import time
+from collections import deque
 from contextlib import contextmanager, ExitStack, redirect_stdout
 import json
 import os
@@ -12,10 +13,10 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from controller_selection import identity_matches
+from controller_selection import identity_comparison
 from dsp_content import MODES
 from win_dsp import MIXES
-from win_hpss import ENGINES, DEFAULT_PRESETS, inventory, validate_presets
+from win_hpss import ENGINES, DEFAULT_PRESETS, inventory, profile_paths, validate_presets
 from pcm_parameters import GRIP_GAIN, TRIGGER_GAIN, RUMBLE_TRIGGER_MULTIPLIER
 from win_client import baseline_file, controller, play, snapshot
 from win_processing import TUNING, validate_tuning
@@ -81,6 +82,28 @@ def playback_settings(values):
                 presets=audio['presets'], **timing)
 
 
+def check_playback_settings(settings):
+    if settings['mode'] != 'dsp':
+        return
+    audio, opts = settings['dsp'], settings['tuning']['dsp']
+    if audio['mix'] == 'off' and not (opts['grip_output'] or
+                                      (audio['triggers'] and opts['trigger_output'])):
+        raise ValueError('仅音频模式至少需要一个音频输出')
+    if audio['engine'] == 'custom':
+        missing = [f'{path.parent.name}/{path.name}' for path in profile_paths(audio['presets'])
+                   if not path.is_file()]
+        if missing:
+            raise ValueError('缺少本地 HPSS 预设 ' + '、'.join(missing))
+
+
+def compare_baseline(saved, current):
+    identity = identity_comparison(current['info'], saved['info'])
+    same_uuid = current['uid_before'] == saved['uid_before']
+    return dict(uuid_matches=same_uuid, identity=identity,
+                matches=same_uuid and all(field['matches'] for field in identity.values()),
+                saved_config=saved['status_before'], current_config=current['status_before'])
+
+
 def write_json(path, data):
     tmp = path.with_suffix('.tmp')
     tmp.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
@@ -104,7 +127,9 @@ class Dashboard:
         self.thread = None
         self.closed = False
         self.last_sample = None
-        self.state = dict(tray=False, phase='idle', task=None, message='', device='未检查', settings=DEFAULTS)
+        self.history = deque(maxlen=20)
+        self.state = dict(tray=False, phase='idle', task=None, message='', device='未检查', settings=DEFAULTS,
+                          live_observer=False, baseline_diff=None)
         if self.settings.exists():
             try:
                 self.state['settings'] = validated(json.loads(self.settings.read_text(encoding='utf-8')))
@@ -158,7 +183,8 @@ class Dashboard:
             stale = (self.state['task'] in ('play', 'test') and self.last_sample is not None
                      and time.monotonic() - self.last_sample > 3)
             return dict(self.state, diagnostic_stale=stale, schemes=list(self.schemes), matches=matches, library_error=self.library_error,
-                        catalog=catalog, baseline=baseline_file().is_file(), client=EXE.is_file())
+                        catalog=catalog, baseline=baseline_file().is_file(), client=EXE.is_file(),
+                        history=list(self.history))
 
     def publish(self, **changes):
         with self.lock:
@@ -173,6 +199,12 @@ class Dashboard:
         with self.lock:
             if self.closed:
                 raise ValueError('控制台正在关闭')
+            if action == 'live_observer':
+                if (type(values) is not bool or self.state['task'] not in ('play', 'test')
+                        or self.stop.is_set()):
+                    raise ValueError('请在震动会话中开启或关闭实时观察')
+                self.state['live_observer'] = values
+                return
             if action == 'reconnect':
                 if self.state['task'] != 'play' or self.state['phase'] != 'active' or self.stop.is_set():
                     raise ValueError('当前没有运行中的震动')
@@ -187,16 +219,15 @@ class Dashboard:
                 raise ValueError('请等待当前操作结束')
             if action in ('scheme_create', 'scheme_update', 'scheme_apply', 'scheme_delete'):
                 return self.manage_scheme(action, values)
+            if action == 'validate':
+                check_playback_settings(validated(values))
+                return
             if action in ('save', 'play', 'test', 'observe'):
                 settings = validated(values)
                 if action in ('play', 'test') and not baseline_file().is_file():
                     raise ValueError('请先保存设备基线')
-                if action in ('play', 'test') and settings['mode'] == 'dsp':
-                    opts = settings['tuning']['dsp']
-                    audio = settings['dsp']
-                    if audio['mix'] == 'off' and not (opts['grip_output'] or
-                                                      (audio['triggers'] and opts['trigger_output'])):
-                        raise ValueError('仅音频模式至少需要一个音频输出')
+                if action in ('play', 'test'):
+                    check_playback_settings(settings)
                 write_json(self.settings, settings)
                 self.state.update(settings=settings, message='设置已保存')
                 if action == 'save':
@@ -209,10 +240,12 @@ class Dashboard:
                 self.state['diagnostic'] = None
                 self.state['last_play'] = None
                 self.last_sample = None
+            if action in ('play', 'test', 'check', 'baseline'):
+                self.state['baseline_diff'] = None
             self.stop.clear()
             self.reconnect.clear()
             self.state.update(task=action, phase='starting', message='', reconnects=0, pcm=0, dsp_status=None, dsp_packets=0, rumble=0,
-                              rejected=0, reports=0, nonzero=0, pressure=None, source='waiting', connected=False)
+                              rejected=0, reports=0, nonzero=0, pressure=None, source='waiting', connected=False, live_observer=False)
             self.thread = threading.Thread(target=self.run, args=(action,), daemon=False)
             try:
                 self.thread.start()
@@ -222,6 +255,7 @@ class Dashboard:
                 raise ValueError(self.state['message']) from exc
 
     def run(self, action):
+        started = time.monotonic()
         phase = 'idle'
         try:
             if action == 'observe':
@@ -248,11 +282,17 @@ class Dashboard:
                             json.dump(data, output)
                         message = '设备基线已保存'
                     elif path.exists():
-                        saved = json.loads(path.read_text(encoding='utf-8'))
-                        if (saved['uid_before'] != data['uid_before']
-                                or not identity_matches(data['info'], saved['info'])):
-                            raise ValueError('当前设备与已保存的身份不符')
-                        message = '手柄身份与基线一致'
+                        try:
+                            saved = json.loads(path.read_text(encoding='utf-8'))
+                            diff = compare_baseline(saved, data)
+                        except (ValueError, TypeError, KeyError) as exc:
+                            raise ValueError('本机基线无法读取，请检查保存的基线文件') from exc
+                        self.publish(baseline_diff=diff)
+                        if not diff['matches']:
+                            phase = 'error'
+                            message = '当前手柄身份与基线不符，请连接原手柄并核对连接方式'
+                        else:
+                            message = '手柄身份与基线一致'
                     else:
                         message = '手柄已识别，可保存本机基线'
                     self.publish(device='八爪鱼 6 Pro · ' + {'wired':'有线', 'dongle':'接收器'}.get(
@@ -266,9 +306,18 @@ class Dashboard:
             if action in ('play', 'test', 'observe'):
                 # Preserve the outcome alongside the sample even after a device check.
                 self.state['last_play'] = dict(error=phase == 'error', message=message)
+                sample = self.state['observation'] or self.state['diagnostic'] or {}
+                self.history.appendleft(dict(
+                    task=action, mode=self.state['settings']['mode'], error=phase == 'error',
+                    stopped=self.stop.is_set(), seconds=int(time.monotonic() - started),
+                    packets=sample.get('session_packets', sample.get('packets')),
+                    signal=sample.get('session_nonzero', sample.get('signal')),
+                    reports=sample.get('reports'), nonzero=sample.get('nonzero'),
+                    diagnosis=sample.get('title'),
+                ))
                 if phase == 'idle':
                     self.state['device'] = '未检查'
-            self.state.update(phase=phase, task=None, message=message, connected=False, pressure=None)
+            self.state.update(phase=phase, task=None, message=message, connected=False, pressure=None, live_observer=False)
 
     def close(self):
         with self.lock:

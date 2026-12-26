@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import http.client
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -146,6 +147,81 @@ class WebTests(unittest.TestCase):
         self.assertEqual(app.status()['phase'], 'stopping')
         self.assertEqual(app.status()['diagnostic']['reports'], 48)
         self.assertFalse(app.status()['diagnostic_stale'])
+
+    def test_live_observer_does_not_interrupt_play_and_records_outcome(self):
+        started = threading.Event()
+        def play(exe, **kwargs):
+            kwargs['publish'](phase='active', diagnostic=dict(packets=14, signal=3, reports=31, nonzero=6))
+            started.set()
+            kwargs['stop'].wait(3)
+        web.baseline_file().write_text('{}')
+        with patch.object(web, 'play', side_effect=play) as player, patch.object(web, 'observe') as observer:
+            self.assertEqual(self.post('live_observer', True)[0], 400)
+            self.assertEqual(self.post('play', web.DEFAULTS)[0], 200)
+            self.assertTrue(started.wait(1))
+            self.assertEqual(self.post('live_observer', 1)[0], 400)
+            _, status = self.post('live_observer', True)
+            self.assertTrue(status['live_observer'])
+            self.assertEqual(status['diagnostic']['packets'], 14)
+            self.assertFalse(self.post('live_observer', False)[1]['live_observer'])
+            self.assertFalse(self.server.app.stop.is_set())
+            self.assertEqual(self.post('live_observer', True)[0], 200)
+            self.assertEqual(self.post('stop')[0], 200)
+            self.server.app.thread.join(2)
+            _, status = self.post('status')
+            self.assertFalse(status['live_observer'])
+            row, = status['history']
+            self.assertEqual((row['task'], row['packets'], row['nonzero']), ('play', 14, 6))
+            self.assertTrue(row['stopped'])
+            observer.assert_not_called()
+            player.assert_called_once()
+
+    def test_recent_sessions_evict_oldest_and_keep_failures(self):
+        app = self.server.app
+        with patch.object(web, 'observe', side_effect=[None] * 20 + [RuntimeError('管道不可用')]):
+            for i in range(21):
+                app.action('observe', dict(web.DEFAULTS, mode='pcm' if i == 0 else 'dsp'))
+                app.thread.join(2)
+        history = app.status()['history']
+        self.assertEqual(len(history), 20)
+        self.assertTrue(history[0]['error'])
+        self.assertFalse(history[1]['error'])
+        self.assertEqual({row['mode'] for row in history}, {'dsp'})
+
+    def test_readonly_baseline_diff_distinguishes_config_from_identity(self):
+        identity = dict(device_type=153, features_raw=159, firmware=[0x9086], connection_mode=0, connect_type='wired')
+        original = dict(info=identity, uid_before='device-id', status_before=[1, 5, 6])
+        raw = json.dumps(original)
+        web.baseline_file().write_text(raw)
+        current = dict(original, status_before=[2, 6, 7])
+        with (
+            patch.object(web, 'controller', side_effect=lambda: nullcontext(object())),
+            patch.object(web, 'snapshot', side_effect=[current, dict(current, uid_before='other-id')]),
+        ):
+            for matches in (True, False):
+                self.assertEqual(self.post('check')[0], 200)
+                self.server.app.thread.join(2)
+                status = self.post('status')[1]
+                diff = status['baseline_diff']
+                self.assertEqual((diff['matches'], diff['uuid_matches']), (matches, matches))
+                self.assertEqual(diff['current_config'], [2, 6, 7])
+                self.assertNotIn('device-id', json.dumps(status))
+                self.assertNotIn('other-id', json.dumps(status))
+        self.assertEqual(web.baseline_file().read_text(), raw)
+
+    def test_validate_checks_launch_settings_without_saving(self):
+        good = dict(web.DEFAULTS, gain=.21)
+        missing = dict(good, mode='dsp', dsp=dict(good['dsp'], engine='custom'))
+        with patch.object(web, 'controller') as controller, patch.object(web, 'play') as play:
+            self.assertEqual(self.post('validate', good)[0], 200)
+            self.assertEqual(self.post('validate', dict(good, gain=2))[0], 400)
+            status, error = self.post('validate', missing)
+            self.assertEqual(status, 400)
+            self.assertIn('缺少本地 HPSS 预设', error['error'])
+            play.assert_not_called()
+            controller.assert_not_called()
+        self.assertFalse(self.server.app.settings.exists())
+        self.assertEqual(self.post('status')[1]['settings'], web.DEFAULTS)
 
     def test_access(self):
         for headers in ({'X-Token':'wrong'}, {'Origin':'https://example.com'}, {'Host':'other'}):
