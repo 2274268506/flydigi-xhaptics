@@ -47,65 +47,20 @@ function displayRuntimeError(error) {
 let audioNodes = [];
 let audioSourcesError = '';
 const selectedProfileKey = 'flydigi-settings-selected-profile';
-let workspaceView = 'tune';
-const viewNames = {tune:'声音与震感',processing:'过滤与保护',device:'设备与基线',diagnostics:'运行诊断'};
-
-function setWorkspaceView(view, remember=true) {
-  if (!Object.hasOwn(viewNames,view)) view='tune';
-  workspaceView=view;
-  for (const panel of document.querySelectorAll('[data-workspace-panel]')) panel.hidden=panel.dataset.workspacePanel!==view;
-  for (const button of $('workspace-tabs').querySelectorAll('[data-view]')) button.setAttribute('aria-pressed',String(button.dataset.view===view));
-  $('settings').dataset.view=view;
-  if(remember)try{sessionStorage.setItem('flydigi-workspace-view',view);}catch(_){}
+function selectOutputEditor(mode) {
+  if (mode !== 'pcm') mode = 'dsp';
+  for (const panel of document.querySelectorAll('[data-output-panel]')) panel.hidden = panel.dataset.outputPanel !== mode;
+  for (const button of $('output-tabs').children) button.setAttribute('aria-pressed', String(button.dataset.output === mode));
+  try { sessionStorage.setItem('flydigi-output-editor', mode); } catch (_) {}
 }
-function mountWorkspace() {
-  const form=$('settings'),runtime=document.querySelector('.runtime');
-  const workbench=document.createElement('div');workbench.className='workbench';runtime.before(workbench);
-  const editor=document.createElement('div');editor.className='workspace-editor';
-  const rail=document.createElement('aside');rail.className='session-rail';rail.setAttribute('aria-label','运行控制');
-  workbench.append(rail,editor);editor.append($('workspace-tabs'),form);rail.append(runtime);
-  const panels={};
-  for(const [id,name] of Object.entries(viewNames)){
-    const panel=document.createElement('section');panel.id='panel-'+id;panel.dataset.workspacePanel=id;
-    panel.setAttribute('aria-label',name);panel.className='workspace-panel';panels[id]=panel;
-  }
-  const identity=form.querySelector('.identity');
-  const identityDetails=document.createElement('details');identityDetails.className='profile-identity';
-  const identitySummary=document.createElement('summary');identitySummary.textContent='配置名称与文件';
-  identity.before(identityDetails);identityDetails.append(identitySummary,identity);
-  identityDetails.after(...Object.values(panels));
-  const move=(control,target)=>target.append($(control).closest('section.card'));
-  const common=document.createElement('div');common.className='card-grid common-settings';
-  common.append($('card-audio'),$('card-quality'));panels.tune.append(common);
-  const modeNav=document.createElement('nav');modeNav.className='workspace-tabs output-tabs';
-  modeNav.setAttribute('aria-label','输出参数');
-  const outputPanels={dsp:$('card-dsp'),pcm:$('card-pcm')};
-  const chooseOutput=mode=>{
-    if(!Object.hasOwn(outputPanels,mode))mode='dsp';
-    for(const [key,panel] of Object.entries(outputPanels))panel.hidden=key!==mode;
-    for(const button of modeNav.children)button.setAttribute('aria-pressed',String(button.dataset.output===mode));
-    try{sessionStorage.setItem('flydigi-output-editor',mode);}catch(_){}
-  };
-  for(const [mode,label] of Object.entries({dsp:'DSP 参数',pcm:'PCM 参数'})){
-    const button=document.createElement('button');button.type='button';button.textContent=label;
-    button.dataset.output=mode;button.setAttribute('aria-controls','card-'+mode);
-    button.addEventListener('click',()=>chooseOutput(mode));modeNav.append(button);
-  }
-  panels.tune.append(modeNav,...Object.values(outputPanels));
-  const modeHint=document.createElement('p');modeHint.className='hint output-editor-hint';
-  modeHint.textContent='参数分页仅切换编辑视图；游玩模式在启动区选择。';modeNav.after(modeHint);
-  let outputMode='dsp';try{outputMode=sessionStorage.getItem('flydigi-output-editor')||'dsp';}catch(_){}
-  chooseOutput(outputMode);
-  move('auto_gain',panels.processing);move('voice_filter_profile',panels.processing);
-  move('baseline-check',panels.device);move('resource-warnings',panels.device);
-  panels.diagnostics.append(document.querySelector('.diagnostics'));
-  const commands=document.createElement('details');commands.className='command-details';
-  const commandSummary=document.createElement('summary');commandSummary.textContent='终端命令与导出';
-  $('saved-result').before(commands);commands.append(commandSummary,$('saved-result'));
-  for(const button of $('workspace-tabs').querySelectorAll('[data-view]'))button.addEventListener('click',()=>setWorkspaceView(button.dataset.view));
-  $('workspace-tabs').hidden=false;
-  try{workspaceView=sessionStorage.getItem('flydigi-workspace-view')||'tune';}catch(_){}
-  setWorkspaceView(workspaceView,false);
+
+function toggleDiagnostics() {
+  const show = $('panel-diagnostics').hidden;
+  $('panel-diagnostics').hidden = !show;
+  $('settings').hidden = show || !selected;
+  $('diagnose').textContent = show ? '返回控制' : '运行诊断';
+  $('diagnose').setAttribute('aria-expanded', String(show));
+  if (show) refreshDiagnostics();
 }
 
 function rememberedProfile() {
@@ -180,19 +135,18 @@ function runtimeButtons() {
   const overlay = selected?.profile.native_rumble_mode === 'overlay';
   $('native-virtual-confirm-row').hidden = !overlay;
   $('native-virtual-confirm').disabled = active || runtimeBusy;
-  $('pcm-persistent').disabled = active || runtimeBusy;
-  $('dsp-native').disabled = active || runtimeBusy;
-  $('runtime-start').textContent = $('pcm-persistent').checked ? '启动 PCM 游玩' : $('dsp-native').checked ? '启动 DSP＋原生震动' : '启动音频震动';
+  const mode = $('launch-mode').value;
+  $('launch-mode').disabled = !runtimeKnown || active || runtimeBusy;
+  $('runtime-start').textContent = mode === 'pcm' ? '启动 PCM 游玩' : mode === 'dsp-native' ? '启动 DSP＋普通震动' : '启动音频震动';
   $('runtime-start').disabled = !ready || overlay || baselineBlocked();
   $('runtime-stop').disabled = runtimeBusy || !active || !runtimeState?.can_stop || ['stopping','finishing'].includes(runtimeState.phase);
-    $('runtime-start-hint').textContent = !runtimeKnown ? '运行状态未确认，暂不能启动。' : blocked ?
+  $('runtime-start-hint').textContent = !runtimeKnown ? '运行状态未确认，暂不能启动。' : blocked ?
     '输出被其他实例占用或锁不可读，请在原处停止。' : active ? '请等本次会话停止并清理完成后再启动。' : dirty ?
     '请先保存修改，再启动。' : baselineBlocked() ? '请到“设备与基线”检查设备，核对差异后再决定是否更新。' :
-    overlay ? '此旧配置使用已停用的虚拟手柄叠加；请保存配置，再使用 DSP 原生混合开关。' :
-    ($('pcm-persistent').checked || $('dsp-native').checked) ? '启动后运行 Moonlight 命令。' : '使用当前已保存配置。';
-  $('runtime-selection').textContent = selected ? selected.profile.name + (dirty ? '（未保存）' : '') : '请先选择配置';
-  $('runtime-selection').title = $('runtime-selection').textContent;
+    overlay ? '此旧配置使用已停用的虚拟手柄叠加；请保存配置，再使用 DSP＋普通震动模式。' :
+    !selected ? '请先选择配置。' : mode !== 'dsp' ? '启动后打开 Moonlight 并开始串流。' : '使用已保存配置中的播放流。';
   if (selected) $('delete-profile').disabled = busy || (active && runtimeState.profile_id === selected.id);
+  $('profiles').disabled = !state?.profiles.length || busy;
   $('reload-profiles').disabled = busy || runtimeBusy;
   const baselineReady = runtimeKnown && !active && !blocked && !runtimeState?.closing && !busy && !runtimeBusy && selected && !dirty;
   $('baseline-check').disabled = !baselineReady;
@@ -211,7 +165,7 @@ function renderRuntime(snapshot) {
     waiting_device:'等待手柄',settling:'正在检查手柄',cycle_gap:'切换轮次',stopping:'停止中',
     finishing:'正在结束',stopped:'已停止',error:'运行异常',external_busy:'其他实例占用',unavailable:'输出锁不可读'};
   $('runtime-phase').textContent = labels[snapshot.phase] || snapshot.phase;
-  $('runtime-badge').textContent = snapshot.active ? '持续会话 · ' + (labels[snapshot.phase] || snapshot.phase) : labels[snapshot.phase] || '未启动';
+  $('runtime-phase').dataset.tone = ['error','external_busy','unavailable'].includes(snapshot.phase) ? 'error' : snapshot.active ? 'active' : 'idle';
   $('runtime-profile').textContent = snapshot.profile_name ? snapshot.profile_name + ' · profiles/' + snapshot.profile_id +
     ' · 版本 ' + snapshot.profile_revision.slice(0,12) : '本界面尚未启动配置';
   const summary = snapshot.session;
@@ -282,6 +236,7 @@ async function refreshRuntime() {
     if (sequence !== runtimeSequence) return;
     runtimeKnown = false;
     $('runtime-phase').textContent = '状态不可读';
+    $('runtime-phase').dataset.tone = 'error';
     $('runtime-error').hidden = false;
     $('runtime-error').textContent = '运行状态读取失败：' + error.message + '。请使用新版服务链接，或在原终端检查进程。';
     runtimeButtons();
@@ -291,10 +246,10 @@ async function refreshRuntime() {
 function pcmSocketPath() {
   return pcmSocketCache;
 }
-$('pcm-persistent').addEventListener('change', () => {
-  $('pcm-order-hint').hidden = !$('pcm-persistent').checked;
-  $('pcm-direct-panel').hidden = !$('pcm-persistent').checked;
-  if ($('pcm-persistent').checked) directRefresh();
+$('launch-mode').addEventListener('change', () => {
+  const pcm = $('launch-mode').value === 'pcm';
+  $('pcm-direct-panel').hidden = !pcm;
+  if (pcm) directRefresh();
   runtimeButtons();
 });
 const LABELS = {lease: '输出锁', socket: '转发路径', controller: '手柄接口'};
@@ -313,13 +268,15 @@ async function runtimeAction(action) {
   if (action === 'stop' && (!runtimeState?.active || !runtimeState.can_stop)) return;
   if (action === 'start' && selected.profile.native_rumble_mode === 'overlay') return;
   if (action === 'start' && baselineBlocked()) return;
-  const pcm = $('pcm-persistent').checked;
-  const native = $('dsp-native').checked;
+  const mode = $('launch-mode').value;
+  const pcm = mode === 'pcm';
+  const native = mode === 'dsp-native';
   const payload = action === 'start' ? {id:selected.id,expected_revision:selected.revision,rumble_off:true,
     native_virtual_only:$('native-virtual-confirm').checked,
     ...((pcm || native) ? {grip_source:pcm?'pcm':'dsp', moonlight_rumble:native, pcm_confirmed:true, pcm_socket:pcmSocketPath()} : {})} : {session_id:runtimeState.session_id};
   runtimeBusy = true; ++runtimeSequence; runtimeButtons();
   $('runtime-phase').textContent = action === 'stop' ? '已请求停止 · 等待清理' : '正在提交启动请求';
+  $('runtime-phase').dataset.tone = 'active';
   $('runtime-error').hidden = true;
   try {
     if (action === 'start' && (pcm || native)) {
@@ -558,10 +515,10 @@ function update() {
     trigger_sample_cap:cap, status:'custom settings; hardware sensation and stability not validated'};
   delete preview.validation_evidence;
   $('json-preview').textContent = JSON.stringify(preview, null, 2);
-  $('dirty').textContent = dirty ? '有未保存的修改' : '已载入';
+  $('dirty').textContent = dirty ? '未保存' : '已载入';
+  $('dirty').dataset.dirty = String(dirty);
   $('save').textContent = selected.id === 'user/' + $('slug').value + '.json' ? '保存配置' : '另存为自定义配置';
   $('delete-profile').hidden = !selected.writable;
-  $('base-info').closest('.profile-identity').querySelector('summary').textContent='配置名称与文件 · '+selected.profile.name+(dirty?' · 未保存':'');
   $('application').textContent = $('audio_source_mode').value === 'system' ?
     '全局混音 · ' + $('audio_node_name').value : $('playback_application_name').value;
   renderAudioMetadata();
@@ -640,7 +597,7 @@ function selectProfile(record) {
   $('base-info').textContent = (record.writable ? '自定义配置：' : '来源配置（只读）：') + 'profiles/' + record.id;
   $('baseline').textContent = profile.baseline; $('application').textContent = profile.playback_application_name;
   populateAudioSources();
-  for (const button of $('profiles').children) button.setAttribute('aria-pressed', String(button.dataset.id === record.id));
+  $('profiles').value = record.id;
   $('resource-warnings').replaceChildren();
   for (const field of ['preset', 'auto_gain', 'trigger_preset']) {
     const match = state.catalog[field].find(item => item.path === profile[field]);
@@ -654,23 +611,23 @@ function selectProfile(record) {
   status('已载入。保存只写本地配置文件。'); update();
 }
 function drawProfiles() {
-  $('profile-count').textContent = String(state.profiles.length);
-  $('profiles').replaceChildren();
-  for (const record of state.profiles) {
-    const button = document.createElement('button'); button.type = 'button'; button.className = 'profile-button';
-    button.dataset.id = record.id; button.setAttribute('aria-pressed', 'false');
-    const name = document.createElement('span'); name.textContent = record.profile.name || record.id;
-    const kind = document.createElement('small'); kind.textContent = record.writable ? '自定义配置' : '预置 · 保留原文件';
-    button.title = (record.profile.name || record.id) + ' · ' + kind.textContent;
-    button.append(name, kind); button.addEventListener('click', () => selectProfile(record));
-    $('profiles').append(button);
-  }
+  $('profiles').replaceChildren(...state.profiles.map(record => {
+    const name = record.profile.name || record.id;
+    return new Option(name + (record.writable ? '' : ' · 预置'), record.id);
+  }));
 }
+$('profiles').addEventListener('change', () => {
+  const record = state.profiles.find(item => item.id === $('profiles').value);
+  if (record) selectProfile(record);
+  if (selected) $('profiles').value = selected.id;
+});
+
 async function action(kind) {
   if (busy) return;
   const invalid=Array.from($('settings').elements).find(control=>control.willValidate&&!control.validity.valid);
   if(invalid){
-    const panel=invalid.closest('[data-workspace-panel]');if(panel)setWorkspaceView(panel.dataset.workspacePanel);
+    const panel = invalid.closest('[data-output-panel]');
+    if (panel) selectOutputEditor(panel.dataset.outputPanel);
     for(let node=invalid.parentElement;node&&node!==$('settings');node=node.parentElement)if(node.tagName==='DETAILS')node.open=true;
   }
   if(!$('settings').reportValidity())return;
@@ -864,7 +821,7 @@ async function init() {
     if (!state.profiles.length) throw new Error('没有可读取的配置文件。');
     drawProfiles();
     selectProfile(rememberedProfile());
-    $('settings').hidden = false;
+    $('settings').hidden = !$('panel-diagnostics').hidden;
     $('service-info').textContent = location.host + ' · 打开页面不启动输出';
     await refreshAudioSources();
     if (state.errors.length) {
@@ -876,17 +833,17 @@ async function init() {
     $('connection-error').textContent = error.message + '。如已刷新页面，请从启动终端的完整链接重新打开。';
   }
 }
-mountWorkspace();
+$('diagnose').addEventListener('click', toggleDiagnostics);
+for (const button of $('output-tabs').children) {
+  button.addEventListener('click', () => selectOutputEditor(button.dataset.output));
+}
+let outputEditor = 'dsp';
+try { outputEditor = sessionStorage.getItem('flydigi-output-editor'); } catch (_) {}
+selectOutputEditor(outputEditor);
 init();
 refreshDiagnostics();
 pollRuntime();
 
-$('dsp-native').addEventListener('change',()=>{if ($('dsp-native').checked) $('pcm-persistent').checked=false;runtimeButtons();});
-$('pcm-persistent').addEventListener('change',()=>{if ($('pcm-persistent').checked) $('dsp-native').checked=false;runtimeButtons();});
-$('observer-open').addEventListener('click',()=>{
-  setWorkspaceView('diagnostics');
-  $('observer-panel').scrollIntoView({block:'nearest', behavior:'smooth'});
-});
 $('observer-toggle').addEventListener('click',async()=>{
   $('observer-toggle').disabled=true;
   try { renderRuntime(await api('/api/runtime/observer',{session_id:runtimeState?.session_id,enabled:!runtimeState?.observer_enabled})); }
@@ -897,7 +854,7 @@ $('observer-toggle').addEventListener('click',async()=>{
 $('moonlight-open').addEventListener('click',async()=>{
   $('moonlight-open').disabled=true;
   try {
-    const result=await api('/api/runtime/moonlight',{session_id:runtimeState?.session_id, feedback_required:$('pcm-persistent').checked || $('dsp-native').checked});
+    const result=await api('/api/runtime/moonlight',{session_id:runtimeState?.session_id, feedback_required:$('launch-mode').value !== 'dsp'});
     $('moonlight-open-status').textContent=result.message;
   } catch(error) { $('moonlight-open-status').textContent='启动失败：'+error.message; }
   finally { $('moonlight-open').disabled=false; }
