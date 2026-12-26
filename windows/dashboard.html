@@ -20,6 +20,22 @@ button,select{font:inherit;color:inherit;background:#272f39;border:1px solid #3c
 .diagnosis{border-left:4px solid var(--mint)}.warn{color:#ffc39e}
 #timeline{padding:0;list-style:none}#timeline li{padding:8px 0;border-bottom:1px solid var(--line)}
 #timeline small{font-variant-numeric:tabular-nums;margin-right:20px}#diagnose{padding:8px 12px}
+input[type=checkbox]{width:18px;height:18px;margin:0}
+input[type=number]{width:96px;height:auto;margin:0;padding:6px 8px;color:var(--mint);background:#10151c;border:1px solid #3c4653;border-radius:8px;font:inherit;text-align:right;cursor:text}
+input:invalid{border-color:#ff977e}
+#hero .buttons{flex-wrap:wrap;margin:0;gap:8px}
+#hero label{margin:0}#hostApp{max-width:68%;color:#c9e5dd;font-size:14px}
+#hero select,#control select{padding:7px 10px;max-width:100%}
+#control{align-items:start}.side{grid-template-rows:auto;align-content:start}
+#protection{border-top:3px solid #467d70}
+#control h3{font-size:14px;margin:18px 0 6px;color:var(--mint)}
+#control label.row{margin:12px 0}#control .line{margin:16px 0}
+#save{margin-top:12px}#dirty{color:var(--mint)}
+.level{display:grid;grid-template-columns:1fr 96px;gap:5px 14px;align-items:center;margin:14px 0}
+.level input[type=range]{grid-column:1/-1;margin:8px 0}
+#observeStatus{margin-top:10px}#mixStats{margin:14px 0}
+@media(min-width:741px){#hero .buttons{max-width:70%}}
+@media(max-width:740px){#hostApp{max-width:100%}#hero .buttons button{padding:9px 10px;min-width:0}#hero .buttons{gap:6px}.grid{grid-template-columns:minmax(0,1fr)}}
 </style></head><body><main>
 <header><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#70ebc6" stroke-width="3.4" stroke-linecap="round"><path d="M3 15v3M9 9v14M16 4v24M23 10v12M29 15v3"/></svg>XHaptics</div><button id="diagnose" aria-controls="diagnostics" aria-expanded="false">运行诊断</button></header>
 <section id="hero">
@@ -28,7 +44,9 @@ button,select{font:inherit;color:inherit;background:#272f39;border:1px solid #3c
 <circle cx="92" cy="83" r="13"/><circle cx="148" cy="83" r="13"/><g fill="#79dec1" stroke="none"><circle cx="179" cy="48" r="4"/><circle cx="179" cy="72" r="4"/><circle cx="167" cy="60" r="4"/><circle cx="191" cy="60" r="4"/></g>
 <path d="M13 80Q5 97 10 112M227 80Q235 97 230 112" opacity=".55"/></g></svg>
 <h1 id="phase">正在连接</h1><p id="hint">正在读取本机设置…</p>
-<div class="buttons"><button id="play" class="primary" disabled>启动 Moonlight</button><button id="selftest" disabled>离线自检</button></div>
+<label class="row">启动模式<select id="launchMode" disabled><option value="pcm">原生 PCM</option><option value="dsp">DSP 音频</option></select></label>
+<div class="buttons"><button id="play" class="primary" disabled>启动 Moonlight</button><button id="test" disabled>短时测试</button><button id="observe" disabled>只读观察</button></div>
+<p id="hostApp" hidden></p>
 </section>
 <div id="notice" role="alert"></div>
 <div id="control" class="grid"><section>
@@ -42,8 +60,16 @@ button,select{font:inherit;color:inherit;background:#272f39;border:1px solid #3c
 <input type="file" id="schemeFile" accept=".json,application/json" hidden>
 <small>方案包含 PCM 和 DSP 设置，不含设备基线及本地预设文件。</small>
 </details><small id="schemeMessage" role="status"></small></div>
-<div class="mode"><button id="pcmMode" aria-pressed="true">原生 PCM</button><button id="dspMode" aria-pressed="false">DSP 音频</button></div>
+<div class="row"><small>编辑参数 · 不改变启动模式</small><small id="dirty" role="status"></small></div>
+<div class="mode"><button id="pcmMode"  aria-pressed="true">原生 PCM</button><button id="dspMode" aria-pressed="false">DSP 音频</button></div>
+<div id="pcmOptions">
+<label class="row">普通震动兼容<input type="checkbox" id="fallback" checked></label>
+<label class="row">弱信号增强（倍）<input type="number" id="boost" value="1" min="1" max="4" step="0.01" required></label>
+<small>仅在没有触觉 PCM 时回退。增强 1 倍为关闭，最高 4 倍，也影响扳机。</small>
+</div>
 <div id="audioOptions" hidden>
+<p class="dim">声音来源为本次 Moonlight 的解码音频，无需选择系统播放设备。</p>
+<label class="row">握把音频输出<input id="grip_output" type="checkbox" checked></label>
 <label class="row">音频处理<select id="engine"><option value="bass">低频</option><option value="hpss">HPSS · 内置</option><option value="custom">HPSS · 本地预设</option></select></label>
 <div id="presetRows" hidden>
 <label class="row">握把预设<select id="grip_dsp"></select></label>
@@ -51,23 +77,46 @@ button,select{font:inherit;color:inherit;background:#272f39;border:1px solid #3c
 <label class="row">自动增益<select id="auto_gain"></select></label>
 </div>
 <p class="dim" id="engineNote" hidden></p>
+<label class="row">人声触觉衰减 · 实验性<input id="voice_vad" type="checkbox"></label>
+<label class="row" id="voiceRow">人声过滤强度<select id="voice_profile"><option value="balanced">原有档</option><option value="moderate">适中</option><option value="strong">强力</option></select></label>
+<small id="voiceHint">人声检测需要 HPSS 全频音频。</small>
 <div class="row"><select id="content" aria-label="内容模式"><option value="game">游戏</option><option value="music">音乐</option><option value="movie">电影</option></select>
 <select id="mix" aria-label="混合策略"><option value="off">仅音频</option><option value="overlay">音频＋普通震动</option><option value="audio_first">音频优先</option><option value="native_first">普通震动优先</option></select></div>
 </div>
 <div class="mode"><button id="grips" aria-pressed="true">仅握把</button><button id="linked" aria-pressed="false">握把＋扳机</button></div>
-<label><span class="row">握把增益<output id="gainOut"></output></span><input type="range" id="gain" min="0.01" max="1" step="0.01" value="0.30"></label>
-<label><span class="row">扳机增益<output id="trigger_gainOut"></output></span><input type="range" id="trigger_gain" min="0.01" max="1" step="0.01" value="0.30"></label>
-<label id="transferRow"><span class="row">普通震动转移倍率<output id="transferOut"></output></span><input type="range" id="transfer" min="0" max="4" step="0.1" value="1"></label>
+<div id="dspTriggers" hidden>
+<label class="row">扳机音频输出<input id="trigger_output" type="checkbox" checked></label>
+<label class="row">左右路由<select id="route"><option value="stereo">左右交替</option><option value="auto">自动选强侧</option><option value="both">双侧同时</option><option value="left">仅左侧</option><option value="right">仅右侧</option></select></label>
+<label class="row" id="nativeRow">普通震动转移到扳机<input id="rumble_trigger" type="checkbox" checked></label>
+</div>
+<div class="level" id="gainRow"><label for="gainOut">握把增益</label><input type="number" id="gainOut" min="0.01" max="1" step="0.0001" value="0.3" required><input aria-label="握把增益滑块" type="range" id="gain" min="0.01" max="1" step="0.0001" value="0.3"></div>
+<div class="level" id="trigger_gainRow"><label for="trigger_gainOut">扳机增益</label><input type="number" id="trigger_gainOut" min="0.01" max="1" step="0.0001" value="0.3" required><input aria-label="扳机增益滑块" type="range" id="trigger_gain" min="0.01" max="1" step="0.0001" value="0.3"></div>
+<div class="level" id="transferRow"><label for="transferOut">普通震动转移倍率</label><input type="number" id="transferOut" min="0" max="4" step="0.1" value="1" required><input aria-label="普通震动转移倍率滑块" type="range" id="transfer" min="0" max="4" step="0.1" value="1"></div>
+
 <p class="dim" id="explain"></p>
-<label class="row" for="precise"><span>高精度调度<br><small>两种模式共用，增加 CPU 占用</small></span><input id="precise" type="checkbox"></label><div class="line"></div><button id="save">保存设置</button>
+<div id="gateOptions" hidden>
+<h3>扳机响应</h3>
+<label class="row">行程模式<select id="response"><option value="linear">线性斜坡</option><option value="auto">自动识别二值或线性</option></select></label>
+<label class="row">马达模式<select id="motor"><option value="off">跟随行程</option><option value="hold">保持</option><option value="pulse">脉冲</option></select></label>
+<label class="row" id="releaseRow">保持尾音（毫秒）<input type="number" id="release_ms" min="0" max="1000" step="1" value="150" required></label>
+<label class="row" id="pulseRow">脉冲尾音（毫秒）<input type="number" id="pulse_ms" min="0" max="1000" step="1" value="150" required></label>
+<small>自动识别与保持、脉冲互斥。行程信号过期时立即停止联动。</small>
+</div>
+<div class="line"></div><button id="save">保存设置</button>
 </section><div class="side">
-<section><h2>设备与基线</h2>
+<section id="protection"><h2>处理与保护</h2>
+<label class="row">峰值处理<select id="shaping"><option value="hard">硬限幅</option><option value="soft">柔和限幅</option></select></label>
+<label class="row">LT / RT 压力联动<input type="checkbox" id="pressure_linked" checked></label>
+<label class="row">短时测试（秒）<input type="number" id="seconds" min="1" max="30" step="1" value="5" required></label>
+<label class="row" for="precise"><span>高精度调度<br><small>两种模式共用，增加 CPU 占用</small></span><input id="precise" type="checkbox"></label>
+<small>持续输出保护始终开启 · 样本上限 0.30 · 调度延误超过 24 ms 停止。短时测试从准备输出时计时。</small></section>
+<section><div class="row"><h2>设备与基线</h2><button id="selftest" class="light" disabled>离线自检</button></div>
 <div class="device"><div class="row"><span>手柄</span><b id="device">未检查</b></div><div class="row"><span>本机基线</span><b id="baselineStatus">—</b></div></div>
 <button id="reconnect" hidden style="width:100%">重连手柄</button>
 <div class="buttons"><button id="check">检查设备</button><button id="baseline">保存基线</button></div></section>
 <section><div class="row"><h2>信号监测</h2><small id="source">未启动</small></div>
 <div class="stats"><div><small id="packetLabel">PCM 包</small><b id="pcm">0</b></div><div><small>普通震动</small><b id="rumble">0</b></div><div><small>拒收</small><b id="rejected">0</b></div><div><small>输出帧</small><b id="reports">0</b></div><div><small>非零帧</small><b id="nonzero">0</b></div><div><small>LT / RT</small><b id="pressure">—</b></div></div>
-<p class="dim" id="dspStatus" hidden></p>
+<p class="dim" id="observeStatus" hidden></p><p class="dim" id="dspStatus" hidden></p>
 </section></div></div>
 <div id="diagnostics" hidden>
 <section class="diagnosis"><div class="row"><h2 id="diagnosisTitle">尚无运行记录</h2><small id="elapsed"></small></div>
@@ -88,8 +137,10 @@ button,select{font:inherit;color:inherit;background:#272f39;border:1px solid #3c
 <dt>缓冲</dt><dd id="queueDepth"></dd>
 <dt>缺帧补零</dt><dd id="underrunCount"></dd>
 <dt>最大调度延误</dt><dd id="latePeak"></dd>
+<dt>最长发送耗时</dt><dd id="sendPeak"></dd>
 </dl><p class="dim" id="timingHint"></p></section>
 </div>
+<section id="mixStats" hidden><h2>DSP 左右来源</h2><p id="mixCounts"></p></section>
 <section><div class="row"><h2>运行记录</h2><small>最近 20 次状态变化</small></div>
 <ol id="timeline"></ol><small>仅在内存中保留本次运行的统计。写入成功无法确认手柄的实际震感。</small></section>
 </div>
@@ -100,7 +151,27 @@ const el=id=>document.getElementById(id), keys=['gain','trigger_gain','transfer'
 const token=location.hash.slice(1)||sessionStorage.getItem('token');
 if(token){sessionStorage.setItem('token',token);history.replaceState(null,'','/')}
 let linked=false, state=null, pending=false, dirty=false, offline=true;
-let mode='pcm';
+let mode='pcm', tuning;
+const gateDefaults=()=>({response:'linear',motor:'off',release_ms:150,pulse_ms:150});
+const tuningDefaults=()=>({pressure_linked:true,shaping:'hard',seconds:5,
+ pcm:{...gateDefaults(),fallback:true,boost:1},
+ dsp:{...gateDefaults(),grip_output:true,trigger_output:true,rumble_trigger:true,route:'stereo',voice_vad:false,voice_profile:'balanced'}});
+tuning=tuningDefaults();
+const shared=['pressure_linked','shaping','seconds'];
+function readField(k){
+ const i=el(k);
+ return i.type==='checkbox'?i.checked:i.type==='number'?i.valueAsNumber:i.value;
+}
+function writeField(k,v){
+ const i=el(k);
+ if(i.type==='checkbox')i.checked=v;else i.value=v;
+}
+function validInputs(){
+ for(const i of document.querySelectorAll('input[type=number]')){
+  if(!i.disabled&&!i.reportValidity())return false;
+ }
+ return true;
+}
 const defaults=()=>({triggers:false,gain:.3,trigger_gain:.3,transfer:1});
 const groups=['grip_dsp','trigger_dsp','auto_gain'];
 const presetValues=()=>Object.fromEntries(groups.map(k=>[k,el(k).value]));
@@ -122,19 +193,29 @@ function updateCatalog(catalog){
 const dspDefaults=()=>({...defaults(),content:'game',mix:'off',engine:'bass',
  presets:Object.fromEntries(groups.map(k=>[k,el(k).options[0]?.value||'']))});
 let profiles={pcm:defaults(),dsp:dspDefaults()};
-const current=()=>({triggers:linked,...Object.fromEntries(keys.map(k=>[k,+el(k).value]))});
+const current=()=>({triggers:linked,...Object.fromEntries(keys.map(k=>[k,readField(k+'Out')]))});
 function capture(){
  profiles[mode]=current();
+ for(const k of shared)tuning[k]=readField(k);
+ for(const k of Object.keys(tuning[mode]))tuning[mode][k]=readField(k);
  if(mode==='dsp')Object.assign(profiles.dsp,{presets:presetValues(),engine:el('engine').value,content:el('content').value,mix:el('mix').value});
 }
-function values(){capture();return {...profiles.pcm,precise:el('precise').checked,mode,dsp:profiles.dsp}}
+function values(){capture();return {...profiles.pcm,precise:el('precise').checked,mode:el('launchMode').value,tuning,dsp:profiles.dsp}}
 function selectMode(m){
  mode=m;const v=profiles[m];linked=v.triggers;
- for(const k of keys)el(k).value=v[k];
+ for(const k of keys)el(k+'Out').value=el(k).value=v[k];
+ for(const k of Object.keys(tuning[m]))writeField(k,tuning[m][k]);
  for(const k of groups)el(k).value=profiles.dsp.presets[k];
  el('engine').value=profiles.dsp.engine;el('content').value=profiles.dsp.content;el('mix').value=profiles.dsp.mix;
 }
-function loadSettings(v){const {mode:m,dsp,precise,...pcm}=v;el('precise').checked=!!precise;profiles={pcm,dsp};selectMode(m)}
+function loadSettings(v){
+ const {mode:m,dsp,precise,tuning:saved,...pcm}=v;
+ el('precise').checked=!!precise;el('launchMode').value=m;
+ tuning=structuredClone(saved||tuningDefaults());
+ for(const k of shared)writeField(k,tuning[k]);
+ profiles={pcm:{...pcm},dsp:{...dsp}};
+ selectMode(state&&!state.task?mode:m);
+}
 let schemeKey='', selected='', schemeMessage='';
 function renderSchemes(s,lock){
  const names=s.schemes||[], key=JSON.stringify(names);
@@ -166,23 +247,33 @@ function duration(seconds){
 }
 function renderDiagnostics(s,playing){
  if(!viewingDiagnostics)return;
- const d=s.diagnostic, live=playing&&!offline, gap=s.diagnostic_stale&&live;
+ const obs=s.observation;
+ const d=obs?{title:'只读观察',hint:'本轮有效包 '+obs.session_packets+' · 非零 '+obs.session_nonzero,
+  audio:s.settings.mode==='dsp',connected:obs.connected,packets:obs.session_packets,signal:obs.session_nonzero,
+  rumble:obs.rumble_events,rejected:obs.rejected,reasons:obs.reasons,source:'只读观察'}:s.diagnostic;
+ const live=playing&&!offline, gap=s.diagnostic_stale&&live;
+ const mix=s.dsp_status;
+ el('mixStats').hidden=!mix?.source_blocks;
+ if(mix?.source_blocks)el('mixCounts').textContent=mix.source_blocks.map((v,i)=>
+  (i?'右侧':'左侧')+' · 音频 '+v.audio+' / 普通 '+v.native+' / 混合 '+v.mixed+' / 静音 '+v.silent+' / 限幅样本 '+mix.clipped_samples[i]).join('　');
  const set=(k,v)=>el(k).textContent=v??'—';
- const error=s.phase==='error';
- set('elapsed',d?(live?'本次 ':'上次 ')+duration(d.elapsed):'');
+ const previous=!playing&&s.last_play;
+ const error=previous?previous.error:s.phase==='error';
+ set('elapsed',d?.elapsed!=null?(live?'本次 ':'上次 ')+duration(d.elapsed):'');
  set('diagnosisTitle',offline?'服务未连接':error?'运行异常':gap?'诊断更新暂停':live?d?.title||'正在启动':d?'上次运行已结束':'尚无运行记录');
- set('diagnosisHint',offline?'请重新打开本机控制台。':error?s.message:gap?'超过 3 秒没有收到状态更新，以下为最后一次采样。请检查手柄连接及系统负载。':live?d?.hint||'正在等待反馈管道。':d?'以下为上次运行的最后一次采样。':'启动 Moonlight 后，这里将自动显示反馈和输出状态。');
+ set('diagnosisHint',offline?'请重新打开本机控制台。':previous?previous.message:error?s.message:gap?'超过 3 秒没有收到状态更新，以下为最后一次采样。请检查手柄连接及系统负载。':live?d?.hint||'正在等待反馈管道。':d?'以下为上次运行的最后一次采样。':'启动 Moonlight 后，这里将自动显示反馈和输出状态。');
  set('pipeState',d?(d.connected?'已连接':'未连接'):null);
  set('feedbackType',d?.source);
  set('signalLabel',d?.audio?'DSP 音频包':'PCM 包');
  set('feedbackPackets',d?.packets);set('signalPackets',d?.signal);
  set('feedbackRumble',d?.rumble);set('feedbackReject',d?.rejected);
- const reasons={invalid_pressure:'扳机行程无效',invalid_pad:'手柄状态无效',invalid_boundary:'串流状态无效',invalid_dsp:'DSP 包无效或队列已满',credential_mismatch:'发送进程不匹配',short_header:'包头不完整'};
+ const reasons={pressure_sequence:'行程序号重复',pressure_stale:'行程过期',pressure_size:'行程长度错误',pressure_header:'行程来源异常',pressure_future:'行程时间超前',pressure_disabled:'行程未开启',invalid_pressure:'扳机行程无效',invalid_pad:'手柄状态无效',invalid_boundary:'串流状态无效',invalid_dsp:'DSP 包无效或队列已满',credential_mismatch:'发送进程不匹配',short_header:'包头不完整'};
  set('rejectReasons',Object.entries(d?.reasons||{}).map(([k,v])=>(reasons[k]||k)+' × '+v).join(' · '));
  set('written',d?.reports);set('activeFrames',d?.nonzero);
  set('writeRate',d?.rate!=null?d.rate+' 帧/秒':null);
- set('queueDepth',d?d.buffer+' ms':null);set('underrunCount',d?.underruns);
- set('latePeak',d?d.peak+' ms':null);
+ set('queueDepth',d?.buffer!=null?d.buffer+' ms':null);set('underrunCount',d?.underruns);
+ set('latePeak',d?.peak!=null?d.peak+' ms':null);
+ set('sendPeak',d?.send_peak!=null?d.send_peak+' ms':null);
  const delayed=d?.peak>=8;
  el('latePeak').classList.toggle('warn',delayed);
  set('timingHint',delayed?'本机曾延误至少一个输出周期。若频繁卡顿，可检查系统负载或对比高精度调度。':'目标为每秒 125 帧。调度延误仅衡量本机发送前的等待，不含网络和手柄响应。');
@@ -192,66 +283,106 @@ function renderDiagnostics(s,playing){
  }));
 }
 function render(){
- const s=state||{}, busy=!!s.task, playing=s.task==='play', lock=offline||pending||busy;
+ const s=state||{}, busy=!!s.task, playing=['play','test','observe'].includes(s.task), observing=s.task==='observe', lock=offline||pending||busy;
  renderDiagnostics(s,playing);
  renderSchemes(s,lock);
  el('serviceHint').textContent=offline?'服务未连接。':'关闭网页后震动继续运行。'+(s.tray?'可在系统托盘停止震动或退出。':'在命令行窗口按 Ctrl+C 退出服务。');
  const audio=mode==='dsp', onlyAudio=audio&&el('mix').value==='off';
+ const launchingDsp=el('launchMode').value==='dsp';
+ el('hostApp').hidden=offline||s.phase==='active';
+ el('dirty').textContent=dirty?'未保存':'';
+ el('pcmOptions').hidden=audio;
+ el('dspTriggers').hidden=!audio||!linked;
+ el('nativeRow').hidden=onlyAudio;
+ el('gateOptions').hidden=!linked;
+ el('releaseRow').hidden=el('motor').value!=='hold';
+ el('pulseRow').hidden=el('motor').value!=='pulse';
+ for(const k of [...shared,...Object.keys(tuning.pcm),...Object.keys(tuning.dsp),'launchMode'])el(k).disabled=lock;
+ el('motor').disabled=lock||el('response').value==='auto';
+ const bass=el('engine').value==='bass';
+ el('voice_vad').disabled=lock||bass;
+ el('voiceRow').hidden=bass||!el('voice_vad').checked;
+ el('voiceHint').textContent=bass?'人声检测需要 HPSS 全频音频。':'启发式检测可能误判音乐或音效。失更 250 ms 后解除衰减。';
+ el('hostApp').textContent=!launchingDsp?'原生 PCM 请选择「XHaptics PCM 游玩」。':'DSP 请选择 Desktop 或普通游戏并开启声音。选择「XHaptics PCM 游玩」可能在约 30 秒后自动断开。';
  el('pcmMode').setAttribute('aria-pressed',String(!audio));
  el('dspMode').setAttribute('aria-pressed',String(audio));
  const custom=audio&&el('engine').value==='custom';
- const missing=custom&&groups.some(k=>!el(k).selectedOptions[0]||el(k).selectedOptions[0].disabled);
+ const missing=launchingDsp&&el('engine').value==='custom'&&groups.some(k=>!el(k).selectedOptions[0]||el(k).selectedOptions[0].disabled);
  el('presetRows').hidden=!custom;
  for(const k of groups)el(k).disabled=lock;
  el('engineNote').hidden=!missing&&el('engine').value!=='hpss';
  el('engineNote').textContent=el('engine').value==='custom'?'请选择可用预设，或将预设包解压到 %LOCALAPPDATA%\\Flydigi-XHaptics。':'提取撞击等瞬态，握把与扳机独立处理。';
- el('audioOptions').hidden=!audio;el('transferRow').hidden=onlyAudio;
- el('packetLabel').textContent=audio?'DSP 包':'PCM 包';
- const labels={idle:'准备就绪',starting:({check:'检查设备',baseline:'保存基线',selftest:'正在自检',play:'启动中'})[s.task],no_device:'等待手柄',recovering:'手柄已断开',checking:'验证设备',pad_idle:'等待手柄唤醒',reopening:'正在重连手柄',stream_idle:'串流已结束',waiting:'等待串流',prefill:'等待反馈',active:'震动运行中',stopping:'正在停止',error:'操作失败'};
+ el('audioOptions').hidden=!audio;const transferOn=audio?!onlyAudio&&el('rumble_trigger').checked:el('fallback').checked;
+ el('transferRow').hidden=!linked||!transferOn;
+ el('packetLabel').textContent=launchingDsp?'DSP 包':'PCM 包';
+ const labels={observing:'只读观察中',idle:'准备就绪',starting:({check:'检查设备',baseline:'保存基线',selftest:'正在自检',play:'启动中',test:'测试启动中',observe:'观察启动中'})[s.task],no_device:'等待手柄',recovering:'手柄已断开',checking:'验证设备',pad_idle:'等待手柄唤醒',reopening:'正在重连手柄',stream_idle:'串流已结束',waiting:'等待串流',prefill:'等待反馈',active:'震动运行中',stopping:'正在停止',error:'操作失败'};
  el('phase').textContent=offline?'服务未连接':s.phase==='idle'&&!s.baseline?'首次设置':labels[s.phase];
  el('phase').className=offline||s.phase==='error'?'err':playing?'on':'';
- el('hint').textContent=offline?'请启动 XHaptics.cmd 并使用新打开的页面。':s.phase==='pad_idle'?'请唤醒手柄，连接后自动恢复震动。':s.phase==='stream_idle'?'在当前 Moonlight 中重新连接，震动将自动恢复。':s.phase==='no_device'?'请连接已保存基线的手柄。连接后自动继续。':s.phase==='recovering'?'正在重试，接回原手柄后将自动恢复。':s.phase==='active'?(s.reconnects?'已自动恢复 '+s.reconnects+' 次。':'停止震动不会关闭 Moonlight。'):s.phase==='waiting'?(audio?'连接主机并开启串流声音。':'连接主机，选择「XHaptics PCM 游玩」。'):busy?'请稍候…':s.message||(!s.client?'当前包缺少定制 Moonlight。':!s.baseline?'连接手柄，检查设备并保存本机基线。':audio?'从本次 Moonlight 串流声音生成震动。':'启动时自动保存设置，并打开定制 Moonlight。');
- el('reconnect').hidden=!playing||s.phase!=='active';
+ el('hint').textContent=offline?'请启动 XHaptics.cmd 并使用新打开的页面。':observing?'只读取反馈，不向手柄写入。结束后请完全退出 Moonlight。':s.phase==='pad_idle'?'请唤醒手柄，连接后自动恢复震动。':s.phase==='stream_idle'?'在当前 Moonlight 中重新连接，震动将自动恢复。':s.phase==='no_device'?'请连接已保存基线的手柄。连接后自动继续。':s.phase==='recovering'?'正在重试，接回原手柄后将自动恢复。':s.phase==='active'?(s.reconnects?'已自动恢复 '+s.reconnects+' 次。':'停止震动不会关闭 Moonlight。'):s.phase==='waiting'?(launchingDsp?'连接主机并开启串流声音。':'连接主机，选择「XHaptics PCM 游玩」。'):busy?'请稍候…':s.message||(!s.client?'当前包缺少定制 Moonlight。':!s.baseline?'连接手柄，检查设备并保存本机基线。':launchingDsp?'从本次 Moonlight 串流声音生成震动。':'启动时自动保存设置，并打开定制 Moonlight。');
+ el('reconnect').hidden=s.task!=='play'||s.phase!=='active';
  el('reconnect').disabled=offline||pending;
- el('play').textContent=playing?'停止震动':'启动 Moonlight';
+ el('observe').disabled=lock||!s.client;
+ el('test').disabled=lock||!s.client||!s.baseline||missing;
+ el('test').textContent='短时测试 · '+el('seconds').value+' 秒';
+ el('play').textContent=observing?'停止观察':playing?'停止震动':'启动 Moonlight';
  el('play').classList.toggle('stop',playing);
  el('play').disabled=playing?(offline||pending||s.phase==='stopping'):lock||!s.client||!s.baseline||missing;
  for(const id of ['check','selftest','grips','linked','reset','pcmMode','dspMode','mix','content','engine'])el(id).disabled=lock;
+ el('linked').disabled=lock||!el('pressure_linked').checked;
  el('precise').disabled=lock;
  el('baseline').disabled=lock||s.baseline;el('save').disabled=lock||!dirty;
  el('save').textContent=dirty?'保存设置':'设置已同步';
  el('device').textContent=s.device||'未检查';el('baselineStatus').textContent=s.baseline?'已保存':'未保存';
  el('linked').setAttribute('aria-pressed',String(linked));el('grips').setAttribute('aria-pressed',String(!linked));
- for(const k of keys){let i=el(k), muted=k!=='gain'&&!linked;i.disabled=lock||muted;i.parentElement.classList.toggle('muted',muted);el(k+'Out').textContent=k==='transfer'?(+i.value).toFixed(1)+'×':(+i.value).toFixed(2)}
- el('explain').textContent=onlyAudio?'仅使用串流声音。Moonlight 停止解码时震动随之停止。':linked?(+el('transfer').value===0?'倍率为零，按下扳机时对应侧普通震动静音。':'按下扳机时，普通震动从同侧握把转移到扳机。'):'开启扳机联动后可调整下方两项。';
+ for(const k of keys){
+  const muted=k!=='gain'&&!linked;
+  el(k).disabled=el(k+'Out').disabled=lock||muted;
+  el(k+'Row').classList.toggle('muted',muted);
+ }
+ el('explain').textContent=!el('pressure_linked').checked?'开启压力联动后可配置扳机。':!linked?'仅握把模式。':!transferOn?'普通震动不转移到扳机。':+el('transfer').value===0?'倍率为零，按下扳机时对应侧普通震动静音。':'按下时普通震动转移到同侧扳机，松开后恢复。';
+ const obs=s.observation;
+ el('observeStatus').hidden=!obs;
+ if(obs)el('observeStatus').textContent='只读观察 · 本轮 '+obs.session_packets+' 包 · 非零 '+obs.session_nonzero+' 包 · '+({no_packets:'无有效包',silent:'全零',signal:'有信号'})[obs.session_status];
  el('source').textContent=offline?'离线':playing?({pcm:'原生 PCM',rumble:'普通震动',dsp:'DSP 音频',dsp_mix:'DSP 混合'})[s.source]||'等待信号':'未运行';
  for(const k of ['pcm','rumble','rejected','reports','nonzero'])el(k).textContent=s[k]||0;
  const d=s.dsp_status;
- el('dspStatus').hidden=!(audio&&playing&&d);
- if(d)el('dspStatus').textContent='缓冲 '+d.buffer_ms+' ms · 缺帧 '+d.underruns+' · 断流 '+d.interruptions;
- if(audio)el('pcm').textContent=s.dsp_packets||0;
+ el('dspStatus').hidden=!(launchingDsp&&playing&&d);
+ if(d)el('dspStatus').textContent='缓冲 '+d.buffer_ms+' ms · 缺帧 '+d.underruns+' · 断流 '+d.interruptions+(d.voice_gain!=null?' · 人声门控增益 '+d.voice_gain.toFixed(2):'');
+ if(launchingDsp)el('pcm').textContent=s.dsp_packets||0;
  el('pressure').textContent=s.pressure?s.pressure.join(' / '):'—';
 }
 function edit(){dirty=true;schemeMessage='';render()}
 el('grips').onclick=()=>{linked=false;edit()};el('linked').onclick=()=>{linked=true;edit()};
-for(const m of ['pcm','dsp'])el(m+'Mode').onclick=()=>{if(mode!==m){capture();selectMode(m);edit()}};
+for(const m of ['pcm','dsp'])el(m+'Mode').onclick=()=>{if(mode!==m&&validInputs()){capture();selectMode(m);render()}};
 for(const k of groups)el(k).onchange=edit;
-el('engine').onchange=el('precise').onchange=el('mix').onchange=el('content').onchange=edit;
-el('reset').onclick=()=>{profiles[mode]=mode==='pcm'?defaults():dspDefaults();selectMode(mode);edit()};
-for(const k of keys)el(k).oninput=edit;
+el('engine').onchange=()=>{if(el('engine').value==='bass')el('voice_vad').checked=false;edit()};
+el('precise').onchange=el('mix').onchange=el('content').onchange=edit;
+for(const k of new Set([...shared,...Object.keys(tuning.pcm),...Object.keys(tuning.dsp),'launchMode'])){
+ el(k).oninput=()=>{
+  if(k==='pressure_linked'&&!el(k).checked){linked=false;profiles.pcm.triggers=profiles.dsp.triggers=false}
+  if(k==='response'&&el(k).value==='auto')el('motor').value='off';
+  edit();
+ };
+}
+el('reset').onclick=()=>{tuning[mode]=tuningDefaults()[mode];profiles[mode]=mode==='pcm'?defaults():dspDefaults();selectMode(mode);edit()};
+for(const k of keys){
+ el(k).oninput=()=>{el(k+'Out').value=el(k).value;edit()};
+ el(k+'Out').oninput=()=>{if(el(k+'Out').validity.valid)el(k).value=el(k+'Out').value;edit()};
+}
 let revision=0,polling=false;
 async function request(action,payload){
+ if(['save','play','test','observe','scheme_create','scheme_update'].includes(action)&&!validInputs())return;
  if(pending||(action==='status'&&polling))return;
  if(action==='status')polling=true;
  const id=++revision;
  if(action!=='status'){pending=true;el('notice').textContent='';render()}
  try{
-  const response=await fetch('/api',{method:'POST',headers:{'X-Token':token,'Content-Type':'application/json'},body:JSON.stringify({action,settings:payload??(action==='save'||action==='play'?values():null)}),signal:AbortSignal.timeout(4000)});
+  const response=await fetch('/api',{method:'POST',headers:{'X-Token':token,'Content-Type':'application/json'},body:JSON.stringify({action,settings:payload??(['save','play','test','observe'].includes(action)?values():null)}),signal:AbortSignal.timeout(4000)});
   const data=await response.json();if(id!==revision)return;
   if(!response.ok){if(response.status===403)offline=true;throw Error(data.error||'请使用启动器新打开的页面')}
   if(offline)el('notice').textContent='';offline=false;
   updateCatalog(data.catalog);
-  if(!dirty||action==='save'||action==='play'||action==='scheme_apply'||data.task==='play'){
+  if(!dirty||action==='save'||action==='play'||action==='scheme_apply'||['play','test','observe'].includes(data.task)){
    loadSettings(data.settings);dirty=false;
    if(!state||!data.schemes.includes(selected))selected=data.matches[0]||'';
   }
@@ -288,6 +419,7 @@ el('deleteScheme').onclick=()=>{
  if(selected&&confirm('删除方案「'+selected+'」吗？当前设置将保留。'))request('scheme_delete',{name:selected});
 };
 el('exportScheme').onclick=()=>{
+ if(!validInputs())return;
  const data=schemeData(selected||'当前设置');
  const link=document.createElement('a');
  link.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
@@ -308,6 +440,8 @@ el('schemeFile').onchange=async()=>{
  }catch{el('notice').textContent='请选择有效的 XHaptics 方案 JSON 文件。'}
 };
 for(const a of ['baseline','check','save','selftest','reconnect'])el(a).onclick=()=>request(a);
-el('play').onclick=()=>request(state.task==='play'?'stop':'play');
+el('test').onclick=()=>request('test');
+el('observe').onclick=()=>request('observe');
+el('play').onclick=()=>request(state.task?'stop':'play');
 render();request('status');setInterval(()=>request('status'),1000);
 </script></body></html>

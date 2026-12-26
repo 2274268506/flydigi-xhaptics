@@ -86,13 +86,15 @@ class Tray:
         with app.lock:
             task, phase = app.state['task'], app.state['phase']
             mode = app.state['settings']['mode'].upper()
-        if task == 'play':
+        if task == 'observe':
+            text = '只读观察中'
+        elif task in ('play', 'test'):
             text = {'active':mode+' 震动运行中', 'stopping':'正在停止', 'pad_idle':'等待手柄唤醒',
                     'recovering':'正在重连', 'stream_idle':'等待重新串流',
                     'no_device':'等待手柄'}.get(phase, '等待反馈')
         else:
             text = '正在检查' if task else '请检查控制台' if phase == 'error' else '就绪'
-        return 'XHaptics · ' + text, task == 'play' and phase != 'stopping'
+        return 'XHaptics · ' + text, task in ('play', 'test', 'observe') and phase != 'stopping'
 
     def refresh(self):
         tip, _ = self.status()

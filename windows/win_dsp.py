@@ -7,6 +7,8 @@ from dsp_content import ContentFilter
 from dsp_mix_policy import POLICIES
 from native_rumble import NativeRumbleFeed
 from safety_limits import SAMPLE_CAP
+from haptic_quality import shape_sample
+from voice_gate import gate_for_profile
 
 HEADER = struct.Struct('<4sBBHIIQ')
 MIXES = ('off', *POLICIES)
@@ -14,14 +16,22 @@ MAX_AGE_NS = 100_000_000
 SILENCE = (0., 0.)
 
 
-def scale(pairs, gain):
+def scale(pairs, gain, shaping='hard'):
     def limited(value):
+        if shaping == 'soft':
+            return shape_sample(value * gain, mode='soft')
         return max(-SAMPLE_CAP, min(SAMPLE_CAP, value * gain))
     return [(limited(l), limited(r)) for l, r in pairs]
 
 
 class DspFeed:
-    def __init__(self, gain, content, mix):
+    def __init__(self, gain, content, mix, *, options=None):
+        options = options or {}
+        self.shaping = options.get('shaping', 'hard')
+        self.grip_output = options.get('grip_output', True)
+        self.trigger_output = options.get('trigger_output', True)
+        self.rumble_trigger = options.get('rumble_trigger', True)
+        self.voice_profile = options.get('voice_profile') if options.get('voice_vad') else None
         if mix not in MIXES:
             raise ValueError('无效的 DSP 混合方式')
         self.gain, self.content, self.mix = gain, content, mix
@@ -32,6 +42,8 @@ class DspFeed:
         self.reset_mapping()
 
     def reset_mapping(self):
+        self.voice_gate = gate_for_profile(self.voice_profile) if self.voice_profile else None
+        self.voice_gain = 1.
         self.ready = []
         self.stamps = []
         self.last = None
@@ -126,16 +138,27 @@ class DspFeed:
             grips = [row[:2] for row in self.block]
         else:
             self.trigger_input = grips = self.block
-        return self.mixer.mix(self.grips.process(scale(grips, self.gain)), now)
+        audio = self.grips.process(scale(grips, self.gain, self.shaping)) if self.grip_output else [SILENCE]*count
+        mixed = self.mixer.mix(audio, now)
+        if self.voice_gate:
+            self.voice_gain = self.voice_gate.gain_at(now)
+            return [(l*self.voice_gain, r*self.voice_gain) for l, r in mixed]
+        return mixed
 
     def trigger_block(self, gain, multiplier):
-        audio = self.triggers.process(scale(self.trigger_input, gain))
+        audio = (self.triggers.process(scale(self.trigger_input, gain, self.shaping))
+                 if self.trigger_output else [SILENCE]*len(self.trigger_input))
         carriers = self.mixer.last_carrier_pairs
         sides = tuple(any(pair[i] for pair in carriers) for i in range(2))
         if self.mix == 'native_first':
             audio = [(0. if sides[0] else l, 0. if sides[1] else r) for l, r in audio]
-        pairs = [(l + nl * gain * multiplier, r + nr * gain * multiplier)
-                 for (l, r), (nl, nr) in zip(audio, carriers)]
+        if not self.rumble_trigger:
+            pairs, sides = audio, (False, False)
+        else:
+            pairs = [(l + nl * gain * multiplier, r + nr * gain * multiplier)
+                     for (l, r), (nl, nr) in zip(audio, carriers)]
+        if self.voice_gate:
+            pairs = [(l*self.voice_gain, r*self.voice_gain) for l, r in pairs]
         return pairs, sides
 
     def diagnostics(self):
@@ -144,6 +167,9 @@ class DspFeed:
 
     def mapping_stats(self):
         return {'content': self.content, 'mix': self.mix, 'discarded': self.dropped,
+                'voice_gain': self.voice_gain if self.voice_gate else None,
+                'source_blocks': [dict(side) for side in self.mixer.source_blocks],
+                'clipped_samples': list(self.mixer.clipped_samples),
                 **self.diagnostics()}
 
     def close(self):

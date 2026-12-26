@@ -17,6 +17,7 @@ from win_hid import admitted, controller, snapshot, current_path, DeviceMissing,
 from flydigi.gpa6 import ReplyTimeout
 from win_pipe import PipeConsumer
 from win_diagnostics import Monitor
+from win_processing import processors
 from win_hpss import ENGINES, Renderer, PRESETS, DEFAULT_PRESETS
 
 
@@ -37,7 +38,8 @@ def check_client(exe, triggers, dsp, engine):
         raise ValueError('缺少带 Windows 反馈出口的 Moonlight.exe，请先构建定制版')
 
 
-def play(exe, gain, triggers, trigger_gain, transfer, *, stop=None, publish=None, dsp=None, mix='off', precise=False, reconnect=None, engine='bass', presets=None):
+def play(exe, gain, triggers, trigger_gain, transfer, *, stop=None, publish=None, dsp=None, mix='off', precise=False,
+         reconnect=None, engine='bass', presets=None, options=None, seconds=None):
     check_client(exe, triggers, dsp, engine)
     path = baseline_file()
     if not path.exists():
@@ -54,9 +56,10 @@ def play(exe, gain, triggers, trigger_gain, transfer, *, stop=None, publish=None
         signal.signal(signal.SIGBREAK, request_stop)
     elif stop.is_set():
         return
-    with closing(PipeConsumer(gain, triggers, dsp, mix)) as pipe:
+    with closing(PipeConsumer(gain, triggers, dsp, mix, options=options)) as pipe:
         if engine != 'bass':
-            pipe.renderer = Renderer(engine, presets=presets)
+            voice = options['voice_profile'] if options and options.get('voice_vad') else None
+            pipe.renderer = Renderer(engine, presets=presets, voice=voice)
         if not precise:
             pipe.poll_until = None
         child = subprocess.Popen([str(exe)], env=pipe.environment(), cwd=exe.parent)
@@ -65,10 +68,12 @@ def play(exe, gain, triggers, trigger_gain, transfer, *, stop=None, publish=None
         def cancelled():
             return quitting or (stop is not None and stop.is_set())
 
+        if dsp:
+            print('DSP 请选择 Desktop 或普通游戏。PCM 专用入口可能在约 30 秒后自动断开。', flush=True)
         print('等待 Moonlight 反馈。按 Ctrl+C 停止震动。', flush=True)
         try:
             supervise(pipe, baseline, triggers, trigger_gain, transfer,
-                      lambda: cancelled() or child.poll() is not None, publish, reconnect)
+                      lambda: cancelled() or child.poll() is not None, publish, reconnect, options, seconds)
         except BrokenPipeError as exc:
             # The process may still be finishing Qt shutdown after closing
             # its pipe. Device cleanup has already run at this point.
@@ -83,7 +88,8 @@ def play(exe, gain, triggers, trigger_gain, transfer, *, stop=None, publish=None
             raise RuntimeError('Moonlight 未连接反馈管道。请完全退出已有客户端后再试。')
 
 
-def supervise(pipe, baseline, triggers, trigger_gain, transfer, cancelled, publish=None, reconnect=None):
+def supervise(pipe, baseline, triggers, trigger_gain, transfer, cancelled, publish=None, reconnect=None,
+              options=None, seconds=None):
     """Keep one client and pipe, but never reuse a controller admission."""
     phase, device = 'waiting', '正在检测'
     next_update = next_scan = 0.0
@@ -93,6 +99,8 @@ def supervise(pipe, baseline, triggers, trigger_gain, transfer, cancelled, publi
     failures = 0
     sessions = 0
     monitor = Monitor() if publish else None
+    options = options or {}
+    end = None
 
     def report():
         nonlocal next_update
@@ -101,7 +109,7 @@ def supervise(pipe, baseline, triggers, trigger_gain, transfer, cancelled, publi
         next_update = time.perf_counter() + .5
         dsp = getattr(pipe, 'dsp', None)
         snapshot = monitor.sample(pipe, phase, result, totals)
-        publish(diagnostic=snapshot, dsp_status=dsp.diagnostics() if dsp else None,
+        publish(diagnostic=snapshot, dsp_status=dsp.mapping_stats() if dsp else None,
                 phase=phase, device=device, source=pipe.source, connected=pipe.connected,
                 pcm=pipe.stats['accepted'], dsp_packets=pipe.stats.get('dsp_packets', 0),
                 rumble=snapshot['rumble'], rejected=snapshot['rejected'], reconnects=max(0, sessions-1),
@@ -109,7 +117,7 @@ def supervise(pipe, baseline, triggers, trigger_gain, transfer, cancelled, publi
                 pressure=pipe.pressure.poll() if pipe.pressure and phase == 'active' else None)
 
     def stopped():
-        if cancelled():
+        if cancelled() or (end is not None and time.perf_counter() >= end):
             return True
         if publish and time.perf_counter() >= next_update:
             report()
@@ -173,20 +181,33 @@ def supervise(pipe, baseline, triggers, trigger_gain, transfer, cancelled, publi
                     # Do not keep a verified handle indefinitely across silent gaps.
                     next_scan = 0
                     continue
+                processing = processors(options, pipe.pressure if triggers else None)
+                if seconds is not None and end is None:
+                    end = time.perf_counter() + seconds
+                if stopped():
+                    return
                 with session.output():
                     sessions += 1
                     transition('active', '八爪鱼 6 Pro · 已连接')
+                    def send_frame(frame):
+                        started = time.perf_counter()
+                        session.send(frame)
+                        elapsed = (time.perf_counter() - started) * 1000
+                        result['max_send_ms'] = max(result.get('max_send_ms', 0.), elapsed)
+
                     try:
-                        deliver_pcm(pipe, 0, lambda: session_changed() or stopped(), result, emit=session.send, duty=duty,
-                                    pressure=pipe.pressure, trigger_enabled=triggers, trigger_mode='stereo',
+                        deliver_pcm(pipe, 0, lambda: session_changed() or stopped(), result, emit=send_frame, duty=duty,
+                                    pressure=pipe.pressure, trigger_enabled=triggers, trigger_mode=options.get('route', 'stereo'),
                                     trigger_gain=trigger_gain, trigger_router=TriggerRouter() if triggers else None,
-                                    rumble_trigger_multiplier=transfer, dsp_feed=getattr(pipe, 'dsp', None))
+                                    rumble_trigger_multiplier=transfer, dsp_feed=getattr(pipe, 'dsp', None), **processing)
                     finally:
                         report()
             if result['cleanup_errors']:
                 raise RuntimeError('停止清理异常，请检查手柄连接')
             if result.get('stop_reason') == 'scheduler_late':
                 raise RuntimeError('输出调度超时，已停止震动')
+            if seconds is not None and end is not None:
+                return
             if session_changed() and not cancelled():
                 if reconnect is not None and reconnect.is_set():
                     reconnect.clear()
@@ -203,6 +224,8 @@ def supervise(pipe, baseline, triggers, trigger_gain, transfer, cancelled, publi
                 raise RuntimeError('输出调度超时，已停止震动') from exc
             if cancelled():
                 return
+            if end is not None:
+                raise RuntimeError('设备连接中断，短时测试已结束') from exc
             for key in totals:
                 totals[key] += result.get(key, 0)
             if result.get('reports_sent', 0) >= 125:

@@ -14,9 +14,9 @@ FILES = {
 }
 MODULES = '''pcm_live_consumer moonlight_feedback feedback_protocol adaptive_trigger_map
 haptic_pcm_record pcm_grip_map convert_haptic_pcm dynamics safety_limits offline_grip_mix
-pcm_source rumble_mapping trigger_curve pcm_output pcm_parameters pcm_telemetry log_rotate
+pcm_source rumble_mapping trigger_curve trigger_motor haptic_quality pcm_output pcm_parameters pcm_telemetry log_rotate
 session_record pressure_mix trigger_mode binary_trigger_gate trigger_route output_accounting
-device_output_session controller_selection grip_probe readonly_snapshot motor_transport
+device_output_session controller_selection grip_probe readonly_snapshot motor_transport vad voice_gate
 session_errors duty_guard dsp_content native_rumble dsp_mix_policy'''.split()
 
 
@@ -50,7 +50,7 @@ def assemble(cache, out):
     (out/'source').mkdir(exist_ok=True)
     for name in ('MoonlightFeedbackExport.h', 'SelectTouchpad.h', 'AudioHaptics.h'):
         shutil.copy(ROOT/'src'/name, out/'source')
-    for name in ('probe.cpp', 'hpss.go', 'moonlight.patch', 'build.ps1', 'package.py'):
+    for name in ('probe.cpp', 'hpss.go', 'moonlight.patch', 'build.ps1', 'package.py', 'smoke_tray.py'):
         shutil.copy(ROOT/'windows'/name, out/'source')
 
 

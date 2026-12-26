@@ -29,19 +29,31 @@ class TriggerPressure:
     def clear(self):
         self.stamp = 0
         self.values = (0, 0)
+        self.rejection = None
 
     def update(self, raw, pid, player, now):
         if len(raw) != self.packet.size:
+            self.rejection = 'pressure_size'
             return False
         magic, version, slot, left, right, sender, stamp = self.packet.unpack(raw)
-        if ((magic, version, slot, sender) != (b'XHTP', 1, player, pid)
-                or stamp <= self.stamp or not 0 <= now - stamp <= self.max_age_ns):
+        if (magic, version, slot, sender) != (b'XHTP', 1, player, pid):
+            self.rejection = 'pressure_header'
             return False
+        if stamp <= self.stamp:
+            self.rejection = 'pressure_sequence'
+            return False
+        if not 0 <= now - stamp <= self.max_age_ns:
+            self.rejection = 'pressure_future' if stamp > now else 'pressure_stale'
+            return False
+        self.rejection = None
         self.stamp, self.values = stamp, (left, right)
         return True
 
+    def fresh(self):
+        return self.stamp > 0 and 0 <= time.perf_counter_ns() - self.stamp <= self.max_age_ns
+
     def poll(self):
-        if not 0 <= time.perf_counter_ns() - self.stamp <= self.max_age_ns:
+        if not self.fresh():
             return (0, 0)
         return self.values
 
@@ -100,11 +112,12 @@ class PipeConsumer(PcmLiveConsumer):
         self.sources.last_pcm_ns = None
         self.pcm_seen = False
 
-    def __init__(self, gain, triggers=False, dsp=None, mix="off"):
+    def __init__(self, gain, triggers=False, dsp=None, mix="off", *, options=None):
+        options = options or {}
         self.pressure = TriggerPressure() if triggers else None
         self.player, self.direct = 0, True
-        self._init_mapping(gain, 'hard', True)
-        self.dsp = DspFeed(gain, dsp, mix) if dsp else None
+        self._init_mapping(gain, options.get('shaping', 'hard'), options.get('fallback', True))
+        self.dsp = DspFeed(gain, dsp, mix, options=options) if dsp else None
         if self.dsp:
             self.feed = self.dsp
         self.feed.max_ready = 48
@@ -203,7 +216,7 @@ class PipeConsumer(PcmLiveConsumer):
                 if self.pressure and self.pressure.update(raw, self.child.pid, self.player, now):
                     self.stats['pressure_events'] = self.stats.get('pressure_events', 0) + 1
                 else:
-                    self._reject('invalid_pressure')
+                    self._reject(self.pressure.rejection if self.pressure else 'pressure_disabled')
             elif self.dsp and not raw.startswith(b'{'):
                 if (self.renderer or self.dsp).push(raw, self.child.pid, self.player, now):
                     # A rumble stop later in this batch must not clear fresh audio.

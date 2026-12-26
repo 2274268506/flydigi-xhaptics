@@ -11,6 +11,7 @@ import threading
 import time
 
 from win_dsp import HEADER, MAX_AGE_NS
+from vad import VoiceDetector
 
 ENGINES = ('bass', 'hpss', 'custom')
 HOP = 512 * 4
@@ -51,7 +52,8 @@ def profile_paths(presets=None):
 
 
 class Renderer:
-    def __init__(self, engine, exe=None, presets=None):
+    def __init__(self, engine, exe=None, presets=None, voice=None):
+        self.voice = voice
         if engine not in ('hpss', 'custom'):
             raise ValueError('无效的 HPSS 模式')
         paths = profile_paths(presets) if engine == 'custom' else ()
@@ -98,8 +100,14 @@ class Renderer:
                 if self.epoch != epoch:
                     continue
                 self.running_since = time.perf_counter()
+                if self.voice and previous != epoch:
+                    detector = VoiceDetector(profile=self.voice)
                 proc.stdin.write(bytes([previous != epoch]) + data)
                 proc.stdin.flush()
+                scores = ()
+                if self.voice:
+                    mono = struct.pack('<512f', *((l + r) / 65536. for l, r in struct.iter_unpack('<hh', data)))
+                    scores = detector.feed(mono)
                 size = proc.stdout.read(1)
                 if size not in (b'\x0a', b'\x0b'):
                     raise ValueError('HPSS 渲染中断')
@@ -109,7 +117,7 @@ class Renderer:
                 samples = list(struct.iter_unpack('<ffff', raw))
                 if not all(math.isfinite(v) and abs(v) <= 1 for row in samples for v in row):
                     raise ValueError('HPSS 输出异常')
-                self.results.append((epoch, stamp, samples))
+                self.results.append((epoch, stamp, samples, scores))
                 self.running_since = None
                 previous = epoch
         except (OSError, ValueError) as exc:
@@ -150,8 +158,10 @@ class Renderer:
         if self.error or not self.thread.is_alive() or (started and time.perf_counter()-started > 1):
             raise RuntimeError('HPSS 渲染器失去响应，已停止输出')
         while self.results:
-            epoch, stamp, samples = self.results.popleft()
+            epoch, stamp, samples, scores = self.results.popleft()
             if epoch == self.epoch and 0 <= now-stamp <= MAX_AGE_NS:
+                for score in scores:
+                    feed.voice_gate.apply(score, stamp / 1e9)
                 feed.enqueue(samples, stamp, now)
 
     def close(self):

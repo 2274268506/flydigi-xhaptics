@@ -3,7 +3,7 @@
 import argparse
 import re
 import time
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, redirect_stdout
 import json
 import os
 from pathlib import Path
@@ -18,12 +18,15 @@ from win_dsp import MIXES
 from win_hpss import ENGINES, DEFAULT_PRESETS, inventory, validate_presets
 from pcm_parameters import GRIP_GAIN, TRIGGER_GAIN, RUMBLE_TRIGGER_MULTIPLIER
 from win_client import baseline_file, controller, play, snapshot
+from win_processing import TUNING, validate_tuning
+from win_observe import observe
 
 ROOT = Path(__file__).resolve().parent
 EXE = ROOT/'Moonlight'/'Moonlight.exe'
 OPTIONS = {'gain': GRIP_GAIN, 'trigger_gain': TRIGGER_GAIN, 'transfer': RUMBLE_TRIGGER_MULTIPLIER}
 PCM_DEFAULTS = dict(triggers=False, **{k: v.default for k, v in OPTIONS.items()})
-DEFAULTS = dict(PCM_DEFAULTS, precise=False, mode='pcm', dsp=dict(PCM_DEFAULTS, content='game', mix='off', engine='bass', presets=DEFAULT_PRESETS))
+DEFAULTS = dict(PCM_DEFAULTS, precise=False, mode='pcm', tuning=TUNING,
+                dsp=dict(PCM_DEFAULTS, content='game', mix='off', engine='bass', presets=DEFAULT_PRESETS))
 
 
 def levels(values):
@@ -35,6 +38,8 @@ def levels(values):
 def validated(values):
     if type(values) is dict and values.keys() == PCM_DEFAULTS.keys():
         values = dict(DEFAULTS, **values)
+    if type(values) is dict and 'tuning' not in values:
+        values = dict(values, tuning=TUNING)
     if type(values) is dict and values.keys() == DEFAULTS.keys() - {'precise'}:
         values = dict(values, precise=False)
     if type(values) is dict and type(values.get('dsp')) is dict:
@@ -49,17 +54,30 @@ def validated(values):
             or values['dsp']['content'] not in MODES or values['dsp']['mix'] not in MIXES):
         raise ValueError('请检查震动设置')
     audio = values['dsp']
-    return dict(levels(values), precise=values['precise'], mode=values['mode'],
+    tuning = validate_tuning(values['tuning'])
+    if audio['engine'] == 'bass' and tuning['dsp']['voice_vad']:
+        raise ValueError('人声检测需要 HPSS 全频音频')
+    if not tuning['pressure_linked'] and (values['triggers'] or audio['triggers']):
+        raise ValueError('请先开启 LT / RT 压力联动')
+    return dict(levels(values), precise=values['precise'], mode=values['mode'], tuning=tuning,
                 dsp=dict(levels(audio), content=audio['content'], mix=audio['mix'], engine=audio['engine'],
                          presets=validate_presets(audio['presets'])))
 
 
 def playback_settings(values):
     timing = {'precise': True} if values['precise'] else {}
+    mode = values['mode']
+    tuning = values['tuning']
+    if tuning[mode] != TUNING[mode] or tuning['shaping'] != 'hard':
+        timing['options'] = dict(tuning[mode], shaping=tuning['shaping'])
     if values['mode'] == 'pcm':
         return dict(levels(values), **timing)
     audio = values['dsp']
-    return dict(levels(audio), dsp=audio['content'], mix=audio['mix'], engine=audio['engine'],
+    output = levels(audio)
+    opts = tuning['dsp']
+    if not opts['trigger_output'] and (audio['mix'] == 'off' or not opts['rumble_trigger']):
+        output['triggers'] = False
+    return dict(output, dsp=audio['content'], mix=audio['mix'], engine=audio['engine'],
                 presets=audio['presets'], **timing)
 
 
@@ -137,7 +155,7 @@ class Dashboard:
         catalog = inventory()
         with self.lock:
             matches = [name for name, v in self.schemes.items() if v == self.state['settings']]
-            stale = (self.state['task'] == 'play' and self.last_sample is not None
+            stale = (self.state['task'] in ('play', 'test') and self.last_sample is not None
                      and time.monotonic() - self.last_sample > 3)
             return dict(self.state, diagnostic_stale=stale, schemes=list(self.schemes), matches=matches, library_error=self.library_error,
                         catalog=catalog, baseline=baseline_file().is_file(), client=EXE.is_file())
@@ -161,7 +179,7 @@ class Dashboard:
                 self.reconnect.set()
                 self.state['phase'] = 'reopening'
                 return
-            if action == 'stop' and self.state['task'] == 'play':
+            if action == 'stop' and self.state['task'] in ('play', 'observe', 'test'):
                 self.stop.set()
                 self.state['phase'] = 'stopping'
                 return
@@ -169,10 +187,16 @@ class Dashboard:
                 raise ValueError('请等待当前操作结束')
             if action in ('scheme_create', 'scheme_update', 'scheme_apply', 'scheme_delete'):
                 return self.manage_scheme(action, values)
-            if action in ('save', 'play'):
+            if action in ('save', 'play', 'test', 'observe'):
                 settings = validated(values)
-                if action == 'play' and not baseline_file().is_file():
+                if action in ('play', 'test') and not baseline_file().is_file():
                     raise ValueError('请先保存设备基线')
+                if action in ('play', 'test') and settings['mode'] == 'dsp':
+                    opts = settings['tuning']['dsp']
+                    audio = settings['dsp']
+                    if audio['mix'] == 'off' and not (opts['grip_output'] or
+                                                      (audio['triggers'] and opts['trigger_output'])):
+                        raise ValueError('仅音频模式至少需要一个音频输出')
                 write_json(self.settings, settings)
                 self.state.update(settings=settings, message='设置已保存')
                 if action == 'save':
@@ -180,8 +204,10 @@ class Dashboard:
                     return
             elif action not in ('check', 'baseline', 'selftest'):
                 raise ValueError('无效操作')
-            if action == 'play':
+            if action in ('play', 'test', 'observe'):
+                self.state['observation'] = None
                 self.state['diagnostic'] = None
+                self.state['last_play'] = None
                 self.last_sample = None
             self.stop.clear()
             self.reconnect.clear()
@@ -198,8 +224,15 @@ class Dashboard:
     def run(self, action):
         phase = 'idle'
         try:
-            if action == 'play':
-                play(EXE, **playback_settings(self.state['settings']), stop=self.stop, publish=self.publish, reconnect=self.reconnect)
+            if action == 'observe':
+                observe(EXE, self.state['settings']['mode'], self.stop, self.publish)
+                message = '观察已结束，切换模式前请退出 Moonlight。'
+            elif action in ('play', 'test'):
+                settings = self.state['settings']
+                kwargs = playback_settings(settings)
+                if action == 'test':
+                    kwargs['seconds'] = settings['tuning']['seconds']
+                play(EXE, **kwargs, stop=self.stop, publish=self.publish, reconnect=self.reconnect)
                 message = '震动已停止。再次启动前请退出原 Moonlight。'
             elif action == 'selftest':
                 from win_probe import check
@@ -227,11 +260,14 @@ class Dashboard:
         except Exception as exc:
             phase = 'error'
             message = '已存在基线，不会覆盖' if isinstance(exc, FileExistsError) else str(exc)
-            if action in ('check', 'baseline', 'play'):
+            if action in ('check', 'baseline', 'play', 'test'):
                 self.publish(device='未确认')
         with self.lock:
-            if action == 'play' and phase == 'idle':
-                self.state['device'] = '未检查'
+            if action in ('play', 'test', 'observe'):
+                # Preserve the outcome alongside the sample even after a device check.
+                self.state['last_play'] = dict(error=phase == 'error', message=message)
+                if phase == 'idle':
+                    self.state['device'] = '未检查'
             self.state.update(phase=phase, task=None, message=message, connected=False, pressure=None)
 
     def close(self):
@@ -273,7 +309,7 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get('Content-Length', '0'))
         except ValueError:
             size = 0
-        body = self.rfile.read(size) if 0 < size <= 2048 else b''
+        body = self.rfile.read(size) if 0 < size <= 8192 else b''
         if (self.headers.get('Host') != self.server.host or self.path != '/api'
                 or self.headers.get('Origin') != 'http://' + self.server.host
                 or not secrets.compare_digest(self.headers.get('X-Token', '').encode(), self.server.token.encode())):
@@ -353,7 +389,13 @@ def main():
     parser.add_argument('--no-browser', action='store_true')
     parser.add_argument('--tray', action='store_true')
     args = parser.parse_args()
-    with dashboard_owner(args.no_browser) as link:
+    # A detached pythonw process may inherit a stream that fails on write.
+    # Keep console-only progress prints out of the entire tray worker lifetime,
+    # including shutdown. fallback_console() allocates a real stream if needed.
+    with ExitStack() as stack:
+        if args.tray and os.name == 'nt':
+            stack.enter_context(redirect_stdout(None))
+        link = stack.enter_context(dashboard_owner(args.no_browser))
         if link is not False:
             serve(link, args.no_browser, args.tray)
 

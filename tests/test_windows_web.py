@@ -38,6 +38,64 @@ class WebTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_linux_controls_migrate_and_remain_independent(self):
+        old = dict(web.DEFAULTS)
+        del old['tuning']
+        data = web.validated(old)
+        self.assertEqual(data, web.DEFAULTS)
+        opts = data['tuning']
+        opts['pcm'].update(fallback=False, boost=1.7, response='auto')
+        opts['dsp'].update(motor='hold', release_ms=370, route='auto', rumble_trigger=False)
+        opts.update(seconds=7, shaping='soft')
+        self.assertEqual(self.post('save', data)[0], 200)
+        saved = web.Dashboard().status()['settings']
+        self.assertEqual(saved, data)
+        pcm = web.playback_settings(saved)['options']
+        dsp = web.playback_settings(dict(saved, mode='dsp'))['options']
+        self.assertEqual((pcm['fallback'], pcm['boost'], pcm['motor']), (False, 1.7, 'off'))
+        self.assertEqual((dsp['response'], dsp['motor'], dsp['release_ms']), ('linear', 'hold', 370))
+        self.assertNotIn('boost', dsp)
+        self.assertFalse(dsp['rumble_trigger'])
+        self.assertEqual(pcm['shaping'], dsp['shaping'])
+        self.assertEqual(web.DEFAULTS['tuning']['pcm']['boost'], 1)
+
+    def test_reject_unsafe_or_inconsistent_tuning(self):
+        for target, values in [('pcm', dict(boost=4.1)), ('pcm', dict(boost=True)),
+                               ('pcm', dict(fallback=1)), ('pcm', dict(motor='pulse', response='auto')),
+                               ('dsp', dict(route='bad')), ('dsp', dict(voice_vad=True)),
+                               ('dsp', dict(pulse_ms=-1)), ('dsp', dict(release_ms=1001))]:
+            data = web.validated(web.DEFAULTS)
+            data['tuning'][target].update(values)
+            self.assertEqual(self.post('save', data)[0], 400)
+        for change in (dict(pressure_linked=False), dict(seconds=0), dict(seconds=31), dict(shaping='none')):
+            data = dict(web.DEFAULTS, triggers=True, tuning=dict(web.TUNING, **change))
+            self.assertEqual(self.post('save', data)[0], 400)
+
+    def test_observation_needs_no_baseline_and_never_calls_play(self):
+        started = threading.Event()
+        def observe(exe, mode, stop, publish):
+            publish(phase='observing', observation=dict(session_packets=14))
+            started.set()
+            stop.wait(3)
+        with patch.object(web, 'observe', observe), patch.object(web, 'play') as play, patch.object(web, 'controller') as ctrl:
+            self.assertEqual(self.post('observe', web.DEFAULTS)[0], 200)
+            self.assertTrue(started.wait(1))
+            self.assertEqual(self.post('status')[1]['observation']['session_packets'], 14)
+            self.assertEqual(self.post('play', web.DEFAULTS)[0], 400)
+            self.assertEqual(self.post('stop')[0], 200)
+            self.server.app.thread.join(2)
+            ctrl.assert_not_called()
+            play.assert_not_called()
+
+    def test_short_test_requires_baseline_and_passes_limit(self):
+        settings = dict(web.DEFAULTS, tuning=dict(web.TUNING, seconds=9))
+        with patch.object(web, 'play') as play:
+            self.assertEqual(self.post('test', settings)[0], 400)
+            web.baseline_file().write_text('{}')
+            self.assertEqual(self.post('test', settings)[0], 200)
+            self.server.app.thread.join(2)
+            self.assertEqual(play.call_args.kwargs['seconds'], 9)
+
     def test_scheme_lifecycle_and_persistence(self):
         settings = dict(web.DEFAULTS, gain=.62, precise=True, mode='dsp',
                         dsp=dict(web.DEFAULTS['dsp'], content='movie', engine='custom', triggers=True))
@@ -170,6 +228,20 @@ class WebTests(unittest.TestCase):
         for wrong in (dict(content='other'), dict(mix='unknown'), dict(transfer=7)):
             self.assertEqual(self.post('save', dict(data, dsp=dict(audio, **wrong)))[0], 400)
 
+    def test_play_error_survives_another_action(self):
+        app = self.server.app
+        web.baseline_file().write_text('{}')
+        with patch.object(web, 'play', side_effect=RuntimeError('反馈管道断开')):
+            app.action('play', web.DEFAULTS)
+            app.thread.join(2)
+        app.action('save', web.DEFAULTS)
+        self.assertEqual(app.status()['phase'], 'idle')
+        self.assertEqual(app.status()['last_play'], dict(error=True, message='反馈管道断开'))
+        with patch.object(web, 'play'):
+            app.action('play', web.DEFAULTS)
+            app.thread.join(2)
+        self.assertFalse(app.status()['last_play']['error'])
+
     def test_lifecycle(self):
         started = threading.Event()
         received = {}
@@ -261,6 +333,21 @@ class TrayTests(unittest.TestCase):
                 self.assertTrue(tray.done)
             self.assertEqual([call.args[0] for call in notify.call_args_list],
                              [t.NIM_ADD, t.NIM_MODIFY, t.NIM_ADD, t.NIM_DELETE])
+
+    def test_tray_ignores_invalid_inherited_stdout(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        broken = Mock()
+        broken.write.side_effect = OSError(22, 'Invalid argument')
+        def serve(*args):
+            print('等待 Moonlight 反馈。', flush=True)
+        with patch.object(web.sys, 'stdout', broken), patch.object(web.sys, 'argv', ['win_web.py', '--tray']), \
+             patch.object(web, 'dashboard_owner', return_value=nullcontext(None)), \
+             patch.object(web, 'serve', side_effect=serve) as start:
+            web.main()
+            start.assert_called_once_with(None, False, True)
+            broken.write.assert_not_called()
+            self.assertIs(web.sys.stdout, broken)
 
     def test_unavailable_shell_releases_class_and_uses_console(self):
         t = self.t

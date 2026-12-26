@@ -52,6 +52,7 @@ class Monitor:
         self.start = time.perf_counter()
         self.previous = None
         self.peak = 0.
+        self.send_peak = 0.
         self.events = deque(maxlen=20)
         self.last_event = None
 
@@ -74,6 +75,7 @@ class Monitor:
                     rate = round(delta['reports']/(now-last), 1)
         self.previous = now, counts, phase
         self.peak = max(self.peak, result.get('max_host_lateness_ms', 0))
+        self.send_peak = max(self.send_peak, result.get('max_send_ms', 0))
         timeout = result.get('stop_reason') == 'scheduler_late'
         title, hint = diagnose(phase, pipe.connected, pipe.source, audio,
                                getattr(dsp, 'mix', None), delta, timeout)
@@ -86,6 +88,6 @@ class Monitor:
             self.events.appendleft((elapsed, event))
         return dict(title=title, hint=hint, elapsed=elapsed, audio=audio, connected=pipe.connected,
                     source=SOURCES.get(pipe.source, '等待反馈'), rate=rate, peak=round(self.peak, 2),
-                    buffer=len(dsp.stamps if audio else pipe.feed.ready),
+                    send_peak=round(self.send_peak, 2), buffer=len(dsp.stamps if audio else pipe.feed.ready),
                     underruns=getattr(pipe.feed, 'underruns', 0),
                     reasons=dict(stats.get('reject_reasons', {})), events=list(self.events), **counts)

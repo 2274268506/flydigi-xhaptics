@@ -78,6 +78,55 @@ class MockPipe:
 
 
 class DiagnosticTests(unittest.TestCase):
+    def test_stream_history_distinguishes_server_close_from_quit(self):
+        from win_observe import stream_ends
+        lines = [
+            '00:00:53 - SDL Info (0): Starting control stream...',
+            '00:01:03 - SDL Info (0): Received first audio packet after 9800 ms',
+            '00:01:22 - SDL Info (0): Server notified termination reason: 0x80030023',
+            '00:01:22 - SDL Error (0): Connection terminated: 0',
+            '00:01:22 - SDL Info (0): Quit event received',
+            '00:01:39 - SDL Info (0): Starting control stream...',
+            '00:01:45 - Qt Info: private host metadata',
+            '00:02:04 - SDL Info (0): Quit event received',
+        ]
+        self.assertEqual(list(stream_ends(lines)), [
+            dict(duration_s=29, server_code='0x80030023', first_audio_ms=9800),
+            dict(duration_s=25, server_code=None, first_audio_ms=None),
+        ])
+
+    def test_observe_resets_session_counts(self):
+        from win_observe import snapshot as observe
+        pipe = SimpleNamespace(dsp=True, connected=True, stream_active=True, stream_serial=3,
+                               pad_instance=6, stats=dict(dsp_packets=149, dsp_signal=25, reject_reasons={}))
+        start = pipe.stats.copy()
+        self.assertEqual(observe(pipe, start)['session_status'], 'no_packets')
+        pipe.stats['dsp_packets'] += 10
+        self.assertEqual(observe(pipe, start)['session_status'], 'silent')
+        pipe.stats['dsp_signal'] += 1
+        end = observe(pipe, start)
+        self.assertEqual(end['session_status'], 'signal')
+        self.assertEqual((end['session_packets'], end['session_nonzero']), (10, 1))
+
+    @unittest.skipUnless(os.name == 'nt' and (root/'probe.exe').exists(), 'Windows pipe fixture')
+    def test_observe_without_controller(self):
+        from win_observe import monitor
+        for dsp in (None, 'game'):
+            with self.subTest(dsp=dsp), closing(PipeConsumer(.3, triggers=True, dsp=dsp)) as pipe:
+                env = pipe.environment()
+                self.assertEqual(env['XHAPTICS_FEEDBACK_OBSERVE_ONLY'], '1')
+                samples = []
+                with subprocess.Popen([str(root/'probe.exe')], env=env) as child:
+                    pipe.child = child
+                    self.assertEqual(monitor(pipe, samples.append), 0)
+                last = samples[-1]
+                self.assertEqual(last['accepted'], 0 if dsp else 12)
+                self.assertEqual(last['nonzero_packets'], 0)
+                self.assertEqual(last['dsp_packets'], 8 if dsp else 0)
+                self.assertEqual(last['rejected'], 0)
+                self.assertEqual(last['pressure_events'], 1)
+                self.assertLess(len(pipe.feed.ready), 8)
+
     def test_silence_nonzero_and_gap_use_current_window(self):
         from win_diagnostics import Monitor
         pipe = MockPipe()
@@ -86,11 +135,14 @@ class DiagnosticTests(unittest.TestCase):
             monitor = Monitor()
             monitor.sample(pipe, 'active', {}, totals)
             pipe.stats.update(accepted=10, nonzero_packets=6)
-            data = monitor.sample(pipe, 'active', dict(reports_sent=62, nonzero_reports=4), totals)
+            data = monitor.sample(pipe, 'active', dict(reports_sent=62, nonzero_reports=4,
+                                                       max_send_ms=3.1251, max_host_lateness_ms=2), totals)
             self.assertEqual(data['rate'], 124)
+            self.assertEqual((data['send_peak'], data['peak']), (3.13, 2))
             self.assertEqual(data['title'], '已写入非零帧')
             pipe.stats['accepted'] += 10
             data = monitor.sample(pipe, 'active', dict(reports_sent=125, nonzero_reports=4), totals)
+            self.assertEqual(data['send_peak'], 3.13)
             self.assertEqual(data['title'], 'PCM 数据全零')
             pipe.source = 'rumble'
             data = monitor.sample(pipe, 'active', dict(reports_sent=188, nonzero_reports=6), totals)
@@ -125,6 +177,16 @@ class DiagnosticTests(unittest.TestCase):
 
 
 class Recovery(unittest.TestCase):
+    def test_short_test_limits_output_and_releases_device(self):
+        hid = FakeHid()
+        with patch('win_client.current_path', return_value=b'a'), \
+             patch('win_client.controller', return_value=nullcontext(Controller(hid))) as opened, \
+             patch('win_client.time.perf_counter', side_effect=lambda: self.pipe.now):
+            supervise(self.pipe, self.baseline, False, .3, 1, self.stop.is_set, seconds=1)
+        opened.assert_called_once()
+        self.assertTrue(1 <= self.pipe.now - 100 < 1.1)
+        self.assertTrue(any(r[3] == 0x57 for r in hid.writes))
+
     def setUp(self):
         self.pipe = MockPipe()
         self.stop = threading.Event()
@@ -406,6 +468,28 @@ class Recovery(unittest.TestCase):
 
 
 class DspTests(unittest.TestCase):
+    def test_audio_channels_and_transfer_switches(self):
+        now = time.perf_counter_ns()
+        feed = DspFeed(.3, 'game', 'overlay', options=dict(grip_output=False, rumble_trigger=False))
+        feed.enqueue([(.3, -.3)]*8, now, now)
+        self.assertEqual(feed.take(8), [(0., 0.)]*8)
+        triggers, sides = feed.trigger_block(.3, 1)
+        self.assertTrue(any(l and r for l, r in triggers))
+        self.assertEqual(sides, (False, False))
+        self.assertEqual(len(feed.mapping_stats()['source_blocks']), 2)
+
+    def test_voice_gate_affects_both_outputs_and_expires(self):
+        feed = DspFeed(.3, 'game', 'off', options=dict(voice_vad=True, voice_profile='strong'))
+        now = time.perf_counter()
+        for _ in range(2):
+            feed.voice_gate.apply(1, now)
+        feed.enqueue([(.2, .2)]*8, now*1e9, now*1e9)
+        grips = feed.take(8)
+        triggers, _ = feed.trigger_block(.3, 1)
+        self.assertAlmostEqual(feed.voice_gain, .03)
+        self.assertEqual(grips, triggers)
+        self.assertEqual(feed.voice_gate.gain_at(now+.26), 1)
+
     def packet(self, now, seq=1):
         return HEADER.pack(b'XHDA', 1, 0, 24, 42, seq, now) + struct.pack('<hh', 8192, -8192)*24
 
@@ -552,8 +636,9 @@ class SpectralTests(unittest.TestCase):
     @unittest.skipUnless(os.name == 'nt' and (root/'probe.exe').exists(), 'Windows pipe fixture')
     def test_hpss_pipe_and_shutdown(self):
         from win_hpss import Renderer
-        with closing(PipeConsumer(.6, triggers=True, dsp='game')) as pipe:
-            pipe.renderer = renderer = Renderer('hpss')
+        with closing(PipeConsumer(.6, triggers=True, dsp='game',
+                                  options=dict(voice_vad=True, voice_profile='balanced'))) as pipe:
+            pipe.renderer = renderer = Renderer('hpss', voice='balanced')
             with subprocess.Popen([str(root/'probe.exe')], env=pipe.environment()) as child:
                 pipe.child = child
                 deadline = time.perf_counter() + 4
@@ -567,6 +652,7 @@ class SpectralTests(unittest.TestCase):
                 self.assertEqual(pipe.stats['dsp_packets'], 24)
                 self.assertEqual(pipe.stats['rejected'], 0)
                 self.assertEqual(pipe.feed.received, 117)
+                self.assertGreater(pipe.feed.voice_gate.updates, 0)
                 self.assertTrue(any(l and t and l != t for (l, _), (t, _) in samples))
                 self.assertTrue(all(r == u == 0 and abs(l) <= .30 and abs(t) <= .30
                                     for (l, r), (t, u) in samples))
@@ -638,6 +724,18 @@ class DeadlineTests(unittest.TestCase):
 
 
 class WindowsClient(unittest.TestCase):
+    def test_trigger_tail_does_not_survive_expired_pressure(self):
+        from win_processing import processors, GATE
+        sensor = TriggerPressure()
+        sensor.stamp = time.perf_counter_ns()
+        motor = processors(dict(GATE, motor='hold'), sensor)['trigger_motors'][0]
+        self.assertEqual(motor.step(100, 100), 1)
+        self.assertEqual(motor.step(105, 0), 1)
+        sensor.clear()
+        self.assertEqual(motor.step(110, 0), 0)
+        sensor.stamp = time.perf_counter_ns()
+        self.assertEqual(motor.step(115, 0), 0)
+
     def test_pressure_rejects_other_players_stale_and_replayed(self):
         sensor = TriggerPressure()
         now = 500_000_000
@@ -645,11 +743,15 @@ class WindowsClient(unittest.TestCase):
         def packet(stamp=now, player=0, pid=123):
             return sensor.packet.pack(b'XHTP', 1, player, 255, 48, pid, stamp)
 
-        for invalid in (packet()[:-1], packet(now + 1), packet(now - 150_000_001),
-                        packet(player=1), packet(pid=22)):
+        for invalid, reason in ((packet()[:-1], 'pressure_size'), (packet(now + 1), 'pressure_future'),
+                                (packet(now - 150_000_001), 'pressure_stale'),
+                                (packet(player=1), 'pressure_header'), (packet(pid=22), 'pressure_header')):
             self.assertFalse(sensor.update(invalid, 123, 0, now))
+            self.assertEqual(sensor.rejection, reason)
         self.assertTrue(sensor.update(packet(), 123, 0, now))
+        self.assertIsNone(sensor.rejection)
         self.assertFalse(sensor.update(packet(), 123, 0, now))
+        self.assertEqual(sensor.rejection, 'pressure_sequence')
         with patch('win_pipe.time.perf_counter_ns', return_value=now + 80_000_000):
             self.assertEqual(sensor.poll(), (255, 48))
         with patch('win_pipe.time.perf_counter_ns', return_value=now + 150_000_001):
@@ -665,6 +767,27 @@ class WindowsClient(unittest.TestCase):
         self.assertEqual(modes[0], bytes.fromhex('0102030040'))
         self.assertIn(bytes.fromhex('0102000000'), modes)
         self.assertTrue(result['runtime_replay_writes_completed'])
+
+    def test_pcm_single_channel_to_grip_and_matching_trigger(self):
+        # Start before the 48 kHz FIR mapper so cross-channel leakage is visible.
+        for side in (LEFT, RIGHT):
+            for pressed in (None, LEFT, RIGHT):
+                with self.subTest(side=side, pressed=pressed):
+                    feed = PcmFeed(.3)
+                    feed.push_frames([(32767, 0) if side == LEFT else (0, 32767)] * 1920)
+                    travel = tuple(255 if pressed == i else 0 for i in (LEFT, RIGHT))
+                    pipe = SimpleNamespace(feed=feed, source='pcm', stats={}, poll=lambda timeout: None)
+                    frames = []
+                    deliver_pcm(pipe, 1, lambda: bool(frames), {}, emit=frames.append,
+                                trigger_enabled=pressed is not None, trigger_mode='stereo',
+                                pressure=SimpleNamespace(poll=lambda: travel) if pressed is not None else None,
+                                trigger_router=TriggerRouter())
+                    frame, = frames
+                    self.assertTrue(live_report_allowed(bytes([0]) + frame))
+                    self.assertEqual(frame[4] & 3, side if pressed == side else MUTE)
+                    self.assertTrue(any(x != 128 for x in frame[6+side:29:3]))
+                    self.assertEqual(frame[7-side:29:3], bytes([128])*8)
+                    self.assertEqual(any(x != 128 for x in frame[5:29:3]), pressed == side)
 
     def test_pressure_to_wire(self):
         for source, left, right, multiplier, expected in (

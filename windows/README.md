@@ -7,9 +7,35 @@
 完整解压后双击 **XHaptics.cmd**，会在系统默认浏览器打开本机控制台。服务在系统托盘运行。再次双击启动器或双击托盘中的绿色波形图标，可重新打开当前页面。图标可能位于任务栏的隐藏图标区。
 
 1. 首次使用先点「离线自检」，再连接手柄，点击「检查设备」和「保存基线」。保存时只读取设备，已有基线不会被覆盖。
-2. 选择「原生 PCM」或「DSP 音频」，再选择「仅握把」或「握把＋扳机」。设置可单独保存，启动时也会自动保存到 %LOCALAPPDATA%\Flydigi-XHaptics\windows-pcm.json。运行时暂停编辑。
-3. 点击「启动 Moonlight」，连接主机。PCM 请选择「XHaptics PCM 游玩」，DSP 可选择普通桌面或游戏并开启串流声音。等待反馈时不会提前打开震动输出。信号监测显示收到的包和完成写入的帧，无法证明实际机械震感。
+2. 分别在「原生 PCM」和「DSP 音频」编辑两套参数。顶部的「启动模式」决定本次运行。编辑分页只切换参数。启动时会保存当前设置到 %LOCALAPPDATA%\Flydigi-XHaptics\windows-pcm.json。运行时暂停编辑。
+3. 手动点击「启动 Moonlight」持续游玩，或点击「短时测试」进行 1 至 30 秒的输出测试。短时测试从设备准备输出时开始计时，串流或手柄中断后结束本轮。PCM 请选择「XHaptics PCM 游玩」，DSP 请选择普通桌面或游戏并开启串流声音。收到足量反馈且设备复核通过后才开始输出。
 4. 点击「停止震动」并等待清理完成。关闭浏览器页面不会停止输出。重新启动前请先退出原 Moonlight。结束服务时右键托盘图标，选择「停止并退出」。
+
+## 只观察串流反馈
+
+首次联调可跳过保存基线。先完全退出 Moonlight，再从网页选定启动模式并点击「只读观察」。信号监测和诊断页会显示本轮包数。观察与震动会话共用一条反馈连接，每次只运行其中一个。也可在完整便携包目录的 PowerShell 中运行以下任一命令。
+
+```powershell
+.\runtime\python.exe -X utf8 win_observe.py pcm
+.\runtime\python.exe -X utf8 win_observe.py dsp
+```
+
+在打开的 Moonlight 中手动连接主机。PCM 选择「XHaptics PCM 游玩」，DSP 选择有声音的桌面或游戏。观察器只读取命名管道，处理后的样本直接丢弃，不启动 HID 输出，不保存音频。完全退出 Moonlight 后再切换模式。
+
+每两秒打印累计计数，串流或手柄状态变化时立即打印。查看相邻两次计数的增量，重连后计数继续累加。
+
+- `connected` 表示反馈管道已连接，`stream` 表示串流开始或结束，`pad` 为玩家 0 的 SDL 实例号，-1 表示当前无唯一可用手柄。
+- `session_packets` 和 `session_nonzero` 仅统计本轮所选模式的有效包和非零包。每次串流开始清零，结束时保留。`session_status` 分为未收到有效包（no_packets）、全部为零（silent）和出现过非零信号（signal）。DSP 无包时可结合 Moonlight 日志检查主机音频是否抵达解码器。
+- `accepted` 和 `nonzero_packets` 分别统计有效 PCM 包与其中的非零包。`dsp_packets` 和 `dsp_signal` 分别统计有效低频 DSP 包和其中的非零包。
+- `rumble_events` 包含普通震动停止事件，`pressure_events` 包含零行程通知。`rejected` 和 `reasons` 显示拒收总数及原因。
+
+### 排查自动退出
+
+**DSP 模式请选 Desktop 或未启用 DualSense 波形触觉的普通游戏。** Vibepollo 2.24.36 在应用启用 `dualsense-haptics` 时会等待虚拟手柄和触觉音频端点就绪，超时约 30 秒后结束应用。DSP 不声明原生 PCM 能力，误选「XHaptics PCM 游玩」可能触发这个超时。可在主机日志中查找 `DualSense launch timed out`。保留 PCM 专用入口的原配置，切换到普通桌面进行对照。
+
+运行 `runtime\python.exe -X utf8 win_observe.py history` 只读取当前便携包 Moonlight 目录里的日志，不启动客户端。按串流列出控制流开始至退出的秒数、主机结束码、首个音频包等待毫秒数。仅匹配已有日志中完整的开始与退出事件，缺失字段为 null。请勿分享原始日志或用过的便携目录。
+
+若 `server_code` 为 `0x80030023`，主机已通知结束会话。此时 Moonlight 可能记录 `Connection terminated: 0`。需对照主机同一时刻的 Vibepollo 日志排查应用进程退出、会话关闭等原因。缺少主机结束码本身不能证明是手动退出。
 
 ## 运行诊断
 
@@ -21,6 +47,14 @@
 - 「输出为零」表示手柄写入的是静音帧。检查增益和扳机联动。若已写入非零帧却没有震感，可尝试「重连手柄」。
 - 写入速率由相邻采样计算，目标每秒 125 帧。最大调度延误是本次运行的本机发送前延误峰值，超过 24 ms 会停止输出。缺帧补零也可能发生在信号静默期间，不能据此断定网络丢包。
 - 页面只保留最近 20 次状态变化。超过 3 秒未收到运行状态时会标明采样暂停。诊断不录音，不写入诊断日志。
+- DSP 诊断显示左右侧的音频、普通震动、混合和静音块数，以及混合阶段的限幅样本数。计数随反馈管道的处理状态一起重置。
+
+## 处理与保护
+
+- PCM 可关闭普通震动回退，并在 1 至 4 倍之间设置弱信号增强。1 倍关闭增强。DSP 可分别控制握把音频、扳机音频和普通震动转移，并选择扳机左右路由。
+- 两套参数共用 LT / RT 压力联动开关。开启后可分别设置线性斜坡、自动识别二值或线性、保持或脉冲。保持和脉冲可设置 0 至 1000 毫秒尾音，行程信号过期时清除尾音。
+- 硬限幅与柔和限幅沿用项目 0.30 的样本上限。持续输出保护和 24 ms 调度超时保护始终开启。高精度调度仍可手动选择。
+- 实验性人声衰减复用 Linux 的检测与门控逻辑，输入为 HPSS 的全频音频。低频模式不提供人声衰减。启发式检测可能误判游戏音效和音乐，默认关闭。
 
 ## 系统托盘
 
@@ -30,7 +64,7 @@
 
 ## 配置方案
 
-调整参数后点击「另存为」，输入名称即可保存并应用方案。使用「震动设置」下的列表切换。每份方案同时保存 PCM 与 DSP 参数、当前模式、高精度调度和本地预设名称。切换时若有未保存的修改会先提示。运行期间请先停止震动。
+调整参数后点击「另存为」，输入名称即可保存并应用方案。使用「震动设置」下的列表切换。方案同时保存 PCM 与 DSP 参数、启动模式、处理与保护设置和本地预设名称。旧 Windows 设置和方案会补齐新增字段，保留原有增益与模式。切换时若有未保存的修改会先提示。运行期间请先停止震动。
 
 - 「保存设置」及启动时的自动保存只更新当前设置。展开「管理方案」可更新原方案、重新应用或删除。删除后保留当前设置。
 - 「导出当前」下载当前界面的 JSON，包含尚未保存的调整。「导入」选择导出的文件并确认名称，成功后自动应用。同名方案需改名后导入。
@@ -115,6 +149,12 @@ Moonlight 识别到玩家 0 的唯一 SDL 手柄后，会通知客户端连接�
 
     .\runtime\python.exe -X utf8 win_timing.py --compare --seconds 15
 
+如需测试原生 PCM，将下面的命令用于模拟每 5 ms 一包的 48 kHz 双声道数据、降采样和双扳机联动。两种测试都不打开手柄。
+
+    .\runtime\python.exe -X utf8 win_timing.py --pcm --compare --seconds 20
+
+`late_ms` 记录发送前调度延误峰值。实机网页另列「最长发送耗时」，记录成功发送一帧期间的墙钟时间，包含报告校验、HID 写入和线程被暂停的时间。两个峰值可能出现在不同帧，不能相加推算端到端延迟。
+
 目标周期为 8 ms。p95_ms 和 p99_ms 统计帧间隔偏离目标的绝对值，over_1ms 为偏差超过 1 ms 的次数，cpu_s 为进程消耗的 CPU 秒数。结果受后台负载影响，不包含实际 HID 写入和网络延迟。
 
 网页中的「高精度调度」默认关闭，PCM 和 DSP 共用。命令行可添加 --precise。若新版偏差没有改善或 CPU 占用过高，建议保持关闭。开启后仅在反馈活跃时按目标时刻唤醒，最后最多预留 0.55 ms 短暂忙等。等待信号或重连时使用普通休眠。不修改系统计时器分辨率或进程优先级，仍保留 24 ms 调度超时保护。
@@ -123,4 +163,20 @@ Moonlight 识别到玩家 0 的唯一 SDL 手柄后，会通知客户端连接�
 
 完整仓库需要 Git、Go 1.24 或更高版本、Python 3.12 和 pip、Visual Studio 2022 的桌面 C++ 工具与 Windows SDK、Qt 6.11.1 MSVC 2022 x64。把 Qt 的 bin 目录加到 PATH。使用无空格的短路径，在干净仓库根目录执行 **powershell -NoProfile -File windows\build.ps1**。脚本获取 Nonary/moonlight-qt 的 064249bf，套用输入和事件循环补丁和三个头文件，调用上游 Windows 构建工具，再组合 Python、NumPy、HIDAPI 和本项目模块。输出目录为 build\win64。再次构建前先移走 build\win-moonlight 和 build\win64。
 
-仅构建离线包时，先按 build.ps1 构建 hpss.exe 并复制三个许可文件到 build/win-dev，再在 build\win-dev 中准备 Python 3.12.10 嵌入式 x64 压缩包 py.zip、包脚本指定的两个 wheel，以及用 C++17 编译 windows/probe.cpp 生成的 probe.exe（包含目录为 src）。从仓库根目录运行 **python windows/package.py build/win-dev build/win64**。包内保留各组件许可信息。
+日常开发可在仓库根目录运行以下 PowerShell 命令。每次选择一个尚不存在的输出目录，避免覆盖正在使用的包。
+
+```powershell
+# 编译 C++ 探针和 Go HPSS，打包并执行自检与客户端、网页测试
+.\windows\build.ps1 -Offline -OutputDir build\check-01
+
+# 复用之前在本机编译的定制 Moonlight，额外验证系统托盘
+.\windows\build.ps1 -MoonlightDir build\win64\Moonlight -OutputDir build\check-02 -TestTray
+```
+
+`-Offline` 跳过 Qt 和 Moonlight，默认输出到 `build\win64-offline`。首次构建仍需联网获取子模块、Go 模块和 Python 依赖。缓存位于 `build\win-dev`，打包时校验 Python 运行时和两个 wheel 的 SHA-256。缓存损坏时移走报错的文件再重试。
+
+`-MoonlightDir` 需要可信的完整部署目录，含 Moonlight.exe、依赖和 LICENSE。自检会运行其中的 Moonlight.exe --help。修改 Moonlight 补丁或注入的头文件后应重新完整编译。`-TestTray` 需要已登录的 Windows 桌面，会短暂注册托盘图标，读取网页和空闲状态，再退出。上述测试均不会启动震动。
+
+便携版使用后可能在 Moonlight 目录生成配对密钥、主机信息、封面和日志。不要直接分享用过的目录。复用构建时仅复制程序和已知 Qt 运行目录，重新打包后需要重新配对。
+
+相关拉取请求自动构建离线包并运行测试。手动触发 Windows 工作流或推送到 windows-client-preview 分支时，仍执行完整构建并上传便携包。
